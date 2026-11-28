@@ -1,6 +1,6 @@
 # docs/
 
-Docus site for `@agntn/hashes` at hashes.agntn.dev. Markdown lives in `content/`. The playground is a Vue page that imports the library into the browser. The one route that answers at request time is `/mcp`, the Docus MCP server with every tool of `hashes mcp` beside its own `list-pages` and `get-page`.
+Docus site for `@agntn/hashes` at hashes.agntn.dev. Markdown lives in `content/`. The playground is a Vue page that imports the library into the browser. Two routes answer at request time: `/mcp`, the Docus MCP server with every tool of `hashes mcp` beside its own `list-pages` and `get-page`, and `/.well-known/mcp/server-card.json`, its discovery card.
 
 ## Layout
 
