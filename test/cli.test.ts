@@ -855,6 +855,44 @@ async function connect(session: Session = {}): Promise<Client> {
   return client;
 }
 
+/** Antigravity's opening: a 2026 discover, a bare notification, then a 2026 `tools/list`. */
+const antigravityOpening = (() => {
+  const meta = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientInfo": { name: "hashes-test", version: "1.0.0" },
+    "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
+  };
+  return [
+    { jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: meta } },
+    { jsonrpc: "2.0", method: "notifications/roots/list_changed", params: {} },
+    { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: meta } },
+  ]
+    .map((message) => `${JSON.stringify(message)}\n`)
+    .join("");
+})();
+
+/**
+ * Plays Antigravity's opening against the built bin.
+ * @param extraEnv - Picks the bundle with `HASHES_DIST=1`.
+ * @returns {Record<string, unknown> | undefined} The `result` of the answer with `id` 2.
+ */
+function antigravityToolsList(
+  extraEnv: Readonly<Record<string, string>>,
+): Record<string, unknown> | undefined {
+  const { stdout } = spawnSync(process.execPath, [join(root, "dist/cli.mjs"), "mcp"], {
+    encoding: "utf8",
+    env: { ...env, ...extraEnv },
+    input: antigravityOpening,
+    timeout: 20_000,
+  });
+  for (const line of stdout.split("\n")) {
+    if (line === "") continue;
+    const answer = JSON.parse(line) as { id?: unknown; result?: Record<string, unknown> };
+    if (answer.id === 2) return answer.result;
+  }
+  return undefined;
+}
+
 const builds = [
   { from: "source", env: {} },
   { from: "bundle", env: { HASHES_DIST: "1" } },
@@ -899,6 +937,10 @@ describe.skipIf(!existsSync(join(root, "dist/cli.mjs")))("hashes mcp from the bu
     } finally {
       await client.close();
     }
+  });
+
+  it.each(builds)("keeps Antigravity on 2026 past a bare notification, from the $from", (build) => {
+    expect(antigravityToolsList(build.env)).toMatchObject({ resultType: "complete" });
   });
 
   it("keeps the bundle when the package sits under node_modules", () => {

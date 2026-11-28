@@ -51,7 +51,7 @@ function servesSource(): boolean {
 async function serveMcp(): Promise<void> {
   const module: unknown = servesSource() ? await import(sourceMcp.href) : await import("./mcp.ts");
   if (!isMcpModule(module)) throw new TypeError("The MCP module has no createMcpServer");
-  const { serveStdio } = await import("@modelcontextprotocol/server/stdio");
+  const { serveStdio } = await import("@agntn/tools/stdio");
   serveStdio(() => module.createMcpServer());
 }
 
