@@ -1,4 +1,5 @@
 import { cp } from "node:fs/promises";
+import { join } from "node:path";
 import { defineBuildConfig } from "obuild/config";
 
 /** Byte function subpaths, so plain Node loads one digest without the registry. */
@@ -19,6 +20,9 @@ const byteEntries = [
   "argon2",
   "bcrypt",
 ] as const;
+
+/** Every output directory of this build, so each gets the `.sql` files. */
+const outDirs = new Set<string>();
 
 /** The small digests share one chunk, since every file Node loads costs more than its bytes. */
 const smallDigests =
@@ -44,9 +48,17 @@ export default defineBuildConfig({
     },
   ],
   hooks: {
-    /** `dist/_chunks/calls.mjs` reads its `.sql` files from `../migrations`, so they ship there. */
+    /**
+     * Notes where each entry lands.
+     * @param entries - The entries obuild builds.
+     */
+    entries(entries) {
+      for (const entry of entries) outDirs.add(entry.outDir ?? "dist");
+    },
+    /** `_chunks/calls.mjs` reads its `.sql` files from `../migrations`, so they go there. */
     async end() {
-      await cp("migrations", "dist/migrations", { recursive: true });
+      for (const dir of outDirs)
+        await cp("migrations", join(dir, "migrations"), { recursive: true });
     },
     /**
      * Adds the digests chunk to the groups obuild sets for inlined libraries.

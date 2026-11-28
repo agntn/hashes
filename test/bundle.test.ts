@@ -76,6 +76,19 @@ async function bundle(name: string): Promise<string> {
   return outputFiles[0]!.text;
 }
 
+describe("calls migrations in the build", () => {
+  it("sit where the bundled calls module looks for them", () => {
+    const readers = globSync("**/*.mjs", { cwd: packed }).filter((file) =>
+      readFileSync(join(packed, file), "utf8").includes('new URL("../migrations"'),
+    );
+    expect(readers).toHaveLength(1);
+    const found = globSync("*.sql", {
+      cwd: join(packed, readers[0] ?? "", "..", "..", "migrations"),
+    });
+    expect(found).toEqual(globSync("*.sql", { cwd: join(root, "migrations") }));
+  });
+});
+
 describe("one byte function bundled with esbuild", () => {
   // Every one of these came out near 20 kB with all 18 constant tables before the fix. The count
   // catches one table coming back, which is too small to show in the size.
