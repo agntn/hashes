@@ -1,10 +1,11 @@
-import type { ToolkitTool } from "@agntn/tools/toolkit";
+import type { ToolkitTool, serverCardHook } from "@agntn/tools/toolkit";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { callTool, toolListings } from "../src/mcp.ts";
+import { serverInfo } from "../src/server-info.ts";
 
 /* Borrows Zod and the toolkit from `docs/node_modules`, which the root install fills too. */
 
@@ -39,7 +40,54 @@ async function docsClient(): Promise<Client> {
   return client;
 }
 
+type CardHook = ReturnType<typeof serverCardHook>;
+
+/* The slice of Nitro the card plugin touches. */
+export interface NitroApp {
+  readonly hooks: { readonly hook: (name: string, hook: CardHook) => unknown };
+}
+
+declare global {
+  /* Nitro's auto-import, which the test stubs. */
+  function defineNitroPlugin(plugin: (nitroApp: NitroApp) => void): (nitroApp: NitroApp) => void;
+}
+
+/* The one hook `server/plugins/server-card.ts` puts on the card, `defineNitroPlugin` stubbed. */
+async function cardHook(): Promise<CardHook> {
+  const hooks: CardHook[] = [];
+  vi.stubGlobal("defineNitroPlugin", (plugin: (nitroApp: NitroApp) => void) => plugin);
+  const { default: plugin } = await import("../docs/server/plugins/server-card.ts");
+  plugin({
+    hooks: {
+      hook: (name: string, hook: CardHook) =>
+        name === "agent-discovery:mcp-server-card" && hooks.push(hook),
+    },
+  });
+  vi.unstubAllGlobals();
+  if (hooks.length !== 1) throw new TypeError("the plugin should hook the card once");
+  return hooks[0]!;
+}
+
 describe("docs MCP tools", () => {
+  it("puts every hash tool and the pitch on the discovery card", async () => {
+    const card: Record<string, unknown> = {
+      serverInfo: { name: "@agntn/hashes", homepage: "https://hashes.agntn.dev" },
+      tools: [{ name: "get-page" }, { name: "list-pages" }],
+    };
+    (await cardHook())(undefined, card);
+    expect((card.tools as { name: string }[]).map((tool) => tool.name)).toEqual([
+      "get-page",
+      "list-pages",
+      ...toolListings.map((tool) => tool.name),
+    ]);
+    expect(card.serverInfo).toMatchObject({
+      name: serverInfo.name,
+      description: serverInfo.description,
+      icons: serverInfo.icons,
+      homepage: "https://hashes.agntn.dev",
+    });
+  });
+
   it("serves every tool `hashes mcp` lists after the Docus page tools", async () => {
     expect((await docsTools()).map((tool) => tool.name)).toEqual([
       "list-pages",
