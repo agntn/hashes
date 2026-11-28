@@ -1,3 +1,4 @@
+import { cp } from "node:fs/promises";
 import { defineBuildConfig } from "obuild/config";
 
 /** Byte function subpaths, so plain Node loads one digest without the registry. */
@@ -34,6 +35,7 @@ export default defineBuildConfig({
         "./src/ai.ts",
         "./src/mcp.ts",
         "./src/tools.ts",
+        "./src/calls.ts",
         "./src/files.ts",
         ...byteEntries.map((name) => `./src/${name}.ts`),
       ],
@@ -42,6 +44,10 @@ export default defineBuildConfig({
     },
   ],
   hooks: {
+    /** `dist/_chunks/calls.mjs` reads its `.sql` files from `../migrations`, so they ship there. */
+    async end() {
+      await cp("migrations", "dist/migrations", { recursive: true });
+    },
     /**
      * Adds the digests chunk to the groups obuild sets for inlined libraries.
      * @param config - Rolldown output options obuild built.

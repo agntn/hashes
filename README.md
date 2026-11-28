@@ -22,7 +22,7 @@ Docs and a browser playground: [hashes.agntn.dev](https://hashes.agntn.dev).
 pnpm add @agntn/hashes
 ```
 
-Node.js 26 or newer. Local hashing needs no network, API key or config.
+Node.js 26.1 or newer. Local hashing needs no network, API key or config.
 
 ## 🚀 First call
 
@@ -140,6 +140,8 @@ claude mcp add --transport http hashes https://hashes.agntn.dev/mcp
 ```
 
 Remote inputs pass through a Cloudflare worker. Use public test vectors, never real passwords. Local MCP, Pi, OMP and `@agntn/hashes/ai` expose seven tools. Batch hashing takes up to 64 inputs per call. No need to make the model ask 64 times.
+
+Local calls are logged by default to `~/.local/share/agntn/hashes/calls.db`, or under `$XDG_DATA_HOME` when you set it. Passwords and HMAC keys land there in plain text. Treat the file as sensitive. Set `HASHES_CALLS=0` to turn logging off. Your password has enough places to live.
 
 [Tools, arguments and host setup](https://hashes.agntn.dev/guide/agents)
 
