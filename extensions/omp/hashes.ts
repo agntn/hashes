@@ -6,19 +6,19 @@ import { Text } from "@oh-my-pi/pi-coding-agent";
 import { sanitizeLine } from "@agntn/tools";
 import { registerOmpTools, type OmpRenderers, type OmpResultView } from "@agntn/tools/omp";
 
-import type * as HashCalls from "../../dist/calls.d.mts";
+import type * as HashRecord from "../../dist/record.d.mts";
 
-const sourceModulePath = fileURLToPath(new URL("../../src/calls.ts", import.meta.url));
+const sourceModulePath = fileURLToPath(new URL("../../src/record.ts", import.meta.url));
 
 /**
  * Both specifiers stay literal: compiled OMP resolves bare imports only where it sees them.
  *
- * @returns {Promise<typeof HashCalls>} The tool definitions, each call recorded.
+ * @returns {Promise<typeof HashRecord>} The tool definitions, each digest recorded.
  */
-function loadTools(): Promise<typeof HashCalls> {
+function loadTools(): Promise<typeof HashRecord> {
   return (
-    existsSync(sourceModulePath) ? import("../../src/calls.ts") : import("../../dist/calls.mjs")
-  ) as Promise<typeof HashCalls>;
+    existsSync(sourceModulePath) ? import("../../src/record.ts") : import("../../dist/record.mjs")
+  ) as Promise<typeof HashRecord>;
 }
 
 /** Longest input preview a status line shows. */
@@ -119,5 +119,5 @@ const renderers: Readonly<Record<string, OmpRenderers>> = {
 export default async function hashesExtension(pi: ExtensionAPI): Promise<void> {
   pi.setLabel("Hashes");
   const { recordedTools } = await loadTools();
-  registerOmpTools(pi, recordedTools("omp"), { Text, renderers });
+  registerOmpTools(pi, recordedTools(), { Text, renderers });
 }

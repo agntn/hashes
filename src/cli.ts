@@ -6,14 +6,14 @@ import { fileURLToPath } from "node:url";
 import { runCli } from "@agntn/tools/cli";
 import { cliCommands } from "./cli-commands.ts";
 import { HashError } from "./core/errors.ts";
-import { recordCalls, recordedTools } from "./calls.ts";
+import { recordHashes, recordedTools } from "./record.ts";
 import type { createMcpServer } from "./mcp.ts";
 import { version } from "./version.ts";
 
 /** The same file from `src/cli.ts` and `dist/cli.mjs`; the npm package ships only `dist`. */
 const sourceMcp = new URL("../src/mcp.ts", import.meta.url);
 const sourceMcpPath = fileURLToPath(sourceMcp);
-const sourceCalls = new URL("../src/calls.ts", import.meta.url);
+const sourceRecord = new URL("../src/record.ts", import.meta.url);
 
 /**
  * Narrows the module a runtime URL import returned, which TypeScript types as `any`.
@@ -26,12 +26,12 @@ function isMcpModule(value: unknown): value is { createMcpServer: typeof createM
 }
 
 /**
- * Narrows the calls module the same way.
+ * Narrows the record module the same way.
  *
  * @param value - The imported module namespace.
- * @returns {value is { recordedTools: typeof recordedTools }} Whether it records calls.
+ * @returns {value is { recordedTools: typeof recordedTools }} Whether it records digests.
  */
-function isCallsModule(value: unknown): value is { recordedTools: typeof recordedTools } {
+function isRecordModule(value: unknown): value is { recordedTools: typeof recordedTools } {
   return typeof value === "object" && value !== null && "recordedTools" in value;
 }
 
@@ -63,10 +63,10 @@ async function serveMcp(): Promise<void> {
   const source = servesSource();
   const module: unknown = source ? await import(sourceMcp.href) : await import("./mcp.ts");
   if (!isMcpModule(module)) throw new TypeError("The MCP module has no createMcpServer");
-  const calls: unknown = source ? await import(sourceCalls.href) : await import("./calls.ts");
-  if (!isCallsModule(calls)) throw new TypeError("The calls module has no recordedTools");
+  const record: unknown = source ? await import(sourceRecord.href) : await import("./record.ts");
+  if (!isRecordModule(record)) throw new TypeError("The record module has no recordedTools");
   const { serveStdio } = await import("@agntn/tools/stdio");
-  serveStdio(() => module.createMcpServer(calls.recordedTools("mcp")));
+  serveStdio(() => module.createMcpServer(record.recordedTools()));
 }
 
 /**
@@ -88,8 +88,8 @@ if (argv.length === 1 && argv[0] === "mcp") {
       name: "hashes",
       version,
       description: "Hash, HMAC, verify and look up hash and key derivation algorithms",
-      tools: recordedTools("cli"),
-      commands: recordCalls(cliCommands, "cli"),
+      tools: recordedTools(),
+      commands: recordHashes(cliCommands),
       default: "algorithms",
       fallback: "hash",
       mcp: true,

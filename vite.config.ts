@@ -71,8 +71,8 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.ts"],
-    /** No suite writes to the calls file of whoever runs it; test/calls.test.ts opts back in. */
-    env: { HASHES_CALLS: "0" },
+    /** No suite writes to the hashes table of whoever runs it. test/record.test.ts opts back in. */
+    env: { HASHES_RECORD: "0" },
     alias: { "@agntn/hashes/mcp": fileURLToPath(new URL("src/mcp.ts", import.meta.url)) },
   },
 });

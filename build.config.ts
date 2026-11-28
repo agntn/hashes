@@ -39,7 +39,7 @@ export default defineBuildConfig({
         "./src/ai.ts",
         "./src/mcp.ts",
         "./src/tools.ts",
-        "./src/calls.ts",
+        "./src/record.ts",
         "./src/files.ts",
         ...byteEntries.map((name) => `./src/${name}.ts`),
       ],
@@ -55,7 +55,7 @@ export default defineBuildConfig({
     entries(entries) {
       for (const entry of entries) outDirs.add(entry.outDir ?? "dist");
     },
-    /** `_chunks/calls.mjs` reads its `.sql` files from `../migrations`, so they go there. */
+    /** `_chunks/record.mjs` reads its `.sql` files from `../migrations`, so they go there. */
     async end() {
       for (const dir of outDirs)
         await cp("migrations", join(dir, "migrations"), { recursive: true });
