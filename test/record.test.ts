@@ -139,6 +139,40 @@ describe("hashes table", () => {
     expect(stored[0]?.["salt"]).not.toBe(stored[1]?.["salt"]);
   });
 
+  it("keeps a 64-bit xxHash seed to the last digit", async () => {
+    const [compute] = await tools();
+    const seed = "18446744073709551615";
+    await compute.execute({ algorithm: "xxhash", input: "abc", parameters: { seed } }, {});
+    await compute.execute({ algorithm: "xxhash", input: "abc", parameters: { seed: 7 } }, {});
+    await compute.execute({ algorithm: "xxhash", input: "abc", parameters: { seed: "007" } }, {});
+
+    const { rows: seeds } = await read(tableFile(), { sql: "SELECT seed FROM hashes ORDER BY id" });
+    expect(seeds).toEqual([[seed], ["7"]]);
+  });
+
+  it("keeps the Argon2 secret the answer leaves out", async () => {
+    const [compute] = await tools();
+    const parameters = { memory: 8, iterations: 1, parallelism: 1, secret: "C0FFEE" };
+    const result = await compute.execute({ algorithm: "argon2id", input: "pw", parameters }, {});
+    await compute.execute(
+      { algorithm: "argon2id", input: "pw", parameters: { ...parameters, secret: "" } },
+      {},
+    );
+
+    expect(JSON.stringify(result)).not.toContain("c0ffee");
+    const { rows: secrets } = await read(tableFile(), {
+      sql: "SELECT secret FROM hashes ORDER BY id",
+    });
+    expect(secrets).toEqual([["c0ffee"], [null]]);
+  });
+
+  it("stores bcrypt, whose answer also carries the crypt string", async () => {
+    const [compute] = await tools();
+    await compute.execute({ algorithm: "bcrypt", input: "pw", parameters: { cost: 4 } }, {});
+
+    expect(await rows()).toMatchObject([{ algorithm: "bcrypt", input: "pw" }]);
+  });
+
   it("names the parameters a digest took", async () => {
     const [compute] = await tools();
     await compute.execute({ algorithm: "sha256", input: "abc", parameters: { rounds: 2 } }, {});

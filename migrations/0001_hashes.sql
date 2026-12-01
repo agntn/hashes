@@ -15,7 +15,8 @@ CREATE TABLE hashes (
   passes INTEGER,
   bits INTEGER,
   variant TEXT,
-  seed INTEGER,
+  -- TEXT, since an XXH64 seed past 2^63 turns REAL under INTEGER affinity and loses its digits.
+  seed TEXT,
   salt TEXT,
   n INTEGER,
   r INTEGER,

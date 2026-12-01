@@ -36,8 +36,8 @@ export const OPTION_COLUMNS: Readonly<Record<string, string>> = {
   cost: "cost",
 };
 
-/** Options that tell nothing about the digest's bytes. */
-const IGNORED = new Set(["encoding", "key", "hmac"]);
+/** Options that tell nothing about the digest's bytes; bcrypt's `crypt` is its cost, salt and digest again. */
+const IGNORED = new Set(["encoding", "key", "hmac", "crypt"]);
 
 /** Most parameters one statement may bind. */
 const MAX_PARAMS = 100;
@@ -48,6 +48,8 @@ interface Recipe {
   readonly inputEncoding: string;
   readonly key: string | null;
   readonly keyEncoding: string | null;
+  /** Argon2's secret in lowercase hex, which its answer leaves out, so it comes from the call. */
+  readonly secret: string | null;
 }
 
 /** A digest the way the tools report it. */
@@ -115,13 +117,34 @@ function recipeOf(name: string, args: Readonly<Record<string, unknown>>): Recipe
   const list = Array.isArray(given) ? given.map(String) : [text(given, "")];
   const inputEncoding = text(args["inputEncoding"], "utf8");
   const keyEncoding = text(args["keyEncoding"], "utf8");
+  const secret = secretOf(args);
   if (shape === "key")
-    return { inputs: list, inputEncoding, key: text(args["key"], ""), keyEncoding };
+    return { inputs: list, inputEncoding, key: text(args["key"], ""), keyEncoding, secret };
   if (shape === "keyLast") {
-    return { inputs: list.slice(0, -1), inputEncoding, key: list.at(-1) ?? "", keyEncoding };
+    const inputs = list.slice(0, -1);
+    return { inputs, inputEncoding, key: list.at(-1) ?? "", keyEncoding, secret };
   }
   const cli = shape === "verify" && args["expected"] === undefined;
-  return { inputs: cli ? list.slice(0, -1) : list, inputEncoding, key: null, keyEncoding: null };
+  const inputs = cli ? list.slice(0, -1) : list;
+  return { inputs, inputEncoding, key: null, keyEncoding: null, secret };
+}
+
+/**
+ * The secret a call gave, in `parameters` for the tools or as a flag of its own on the CLI. Only an
+ * algorithm that takes one answers without an error, so a secret here is Argon2's.
+ *
+ * @param args - The call's arguments.
+ * @returns {string | null} Hex in lowercase, none when left out or empty, which Argon2 reads alike.
+ */
+function secretOf(args: Readonly<Record<string, unknown>>): string | null {
+  const parameters = args["parameters"];
+  const nested =
+    typeof parameters === "object" && parameters !== null && "secret" in parameters
+      ? parameters.secret
+      : undefined;
+  const given = nested ?? args["secret"];
+  const hex = typeof given === "string" ? given.trim().toLowerCase() : "";
+  return hex === "" ? null : hex;
 }
 
 /**
@@ -164,6 +187,19 @@ function digestsOf(details: unknown): unknown[] {
 }
 
 /**
+ * A seed in decimal, so `7`, `"007"` and `7n` share one recipe and a 64-bit seed keeps its digits.
+ *
+ * @param value - The seed the answer reported.
+ * @returns {unknown} Decimal text, or the value itself when it is no integer.
+ */
+function seedText(value: unknown): unknown {
+  if (typeof value === "bigint" || (typeof value === "number" && Number.isSafeInteger(value))) {
+    return value.toString();
+  }
+  return typeof value === "string" && /^\d+$/u.test(value) ? BigInt(value).toString() : value;
+}
+
+/**
  * The option columns of a digest, salt apart, or nothing when one has no column.
  *
  * @param options - The options it ran with.
@@ -177,7 +213,7 @@ function optionColumns(
     if (IGNORED.has(name) || name === "salt") continue;
     const column = OPTION_COLUMNS[name];
     if (column === undefined) return undefined;
-    pairs.push([column, typeof value === "bigint" ? value.toString() : value]);
+    pairs.push([column, column === "seed" ? seedText(value) : value]);
   }
   return pairs.toSorted(([a], [b]) => a.localeCompare(b));
 }
@@ -243,7 +279,9 @@ function batchesOf(recipe: Readonly<Recipe>, digests: readonly unknown[]): Batch
   digests.forEach((digest, position) => {
     const input = recipe.inputs[position];
     if (!isDigest(digest) || input === undefined || input === "-") return;
-    const options = optionColumns(digest.options);
+    const options = optionColumns(
+      recipe.secret === null ? digest.options : { ...digest.options, secret: recipe.secret },
+    );
     if (options === undefined) return;
     const columns = ["at", "algorithm", "operation", "input_encoding", "key", "key_encoding"];
     const shared = [
