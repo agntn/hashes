@@ -48,6 +48,8 @@ interface Recipe {
   readonly inputEncoding: string;
   readonly key: string | null;
   readonly keyEncoding: string | null;
+  /** Whether `-` means stdin, as on the CLI, whose bytes no row could name. Elsewhere it is text. */
+  readonly stdin: boolean;
   /** Argon2's secret in lowercase hex, which its answer leaves out, so it comes from the call. */
   readonly secret: string | null;
 }
@@ -95,13 +97,39 @@ function text(value: unknown, fallback: string): string {
 }
 
 /** Which of the tool's own inputs gave its digests, and where the HMAC key sits. */
-const SHAPES: Readonly<Record<string, "all" | "key" | "keyLast" | "verify">> = {
+type Shape = "all" | "cli" | "key" | "keyLast" | "verify";
+
+/** The shape of each recorded tool; `cli` and `keyLast` are the CLI's commands. */
+const SHAPES: Readonly<Record<string, Shape>> = {
   hashes_compute: "all",
-  hashes_hash: "all",
+  hashes_hash: "cli",
   hashes_hmac_compute: "key",
   hashes_hmac: "keyLast",
   hashes_verify: "verify",
 };
+
+/** The part of a recipe the shape decides. */
+type Parts = Pick<Recipe, "inputs" | "key" | "stdin">;
+
+/**
+ * Splits the inputs of a call by its shape. The CLI's `verify` takes the expected digest last
+ * instead of in `expected`, and the CLI alone reads `-` as stdin.
+ *
+ * @param shape - How the tool takes its inputs.
+ * @param args - Its arguments.
+ * @returns {Parts} Inputs, key and whether `-` was stdin.
+ */
+function partsOf(shape: Shape, args: Readonly<Record<string, unknown>>): Parts {
+  const given = args["input"];
+  const list = Array.isArray(given) ? given.map(String) : [text(given, "")];
+  if (shape === "key") return { inputs: list, key: text(args["key"], ""), stdin: false };
+  if (shape === "keyLast")
+    return { inputs: list.slice(0, -1), key: list.at(-1) ?? "", stdin: true };
+  if (shape === "verify" && args["expected"] === undefined) {
+    return { inputs: list.slice(0, -1), key: null, stdin: true };
+  }
+  return { inputs: list, key: null, stdin: shape === "cli" };
+}
 
 /**
  * Inputs and key of a call that hashes text, from the tool's own arguments.
@@ -113,20 +141,13 @@ const SHAPES: Readonly<Record<string, "all" | "key" | "keyLast" | "verify">> = {
 function recipeOf(name: string, args: Readonly<Record<string, unknown>>): Recipe | undefined {
   const shape = SHAPES[name];
   if (shape === undefined || args["file"] === true) return undefined;
-  const given = args["input"];
-  const list = Array.isArray(given) ? given.map(String) : [text(given, "")];
-  const inputEncoding = text(args["inputEncoding"], "utf8");
-  const keyEncoding = text(args["keyEncoding"], "utf8");
-  const secret = secretOf(args);
-  if (shape === "key")
-    return { inputs: list, inputEncoding, key: text(args["key"], ""), keyEncoding, secret };
-  if (shape === "keyLast") {
-    const inputs = list.slice(0, -1);
-    return { inputs, inputEncoding, key: list.at(-1) ?? "", keyEncoding, secret };
-  }
-  const cli = shape === "verify" && args["expected"] === undefined;
-  const inputs = cli ? list.slice(0, -1) : list;
-  return { inputs, inputEncoding, key: null, keyEncoding: null, secret };
+  const parts = partsOf(shape, args);
+  return {
+    ...parts,
+    inputEncoding: text(args["inputEncoding"], "utf8"),
+    keyEncoding: parts.key === null ? null : text(args["keyEncoding"], "utf8"),
+    secret: secretOf(args),
+  };
 }
 
 /**
@@ -278,7 +299,7 @@ function batchesOf(recipe: Readonly<Recipe>, digests: readonly unknown[]): Batch
   const groups = new Map<string, { columns: string[]; shared: unknown[]; rows: unknown[][] }>();
   digests.forEach((digest, position) => {
     const input = recipe.inputs[position];
-    if (!isDigest(digest) || input === undefined || input === "-") return;
+    if (!isDigest(digest) || input === undefined || (recipe.stdin && input === "-")) return;
     const options = optionColumns(
       recipe.secret === null ? digest.options : { ...digest.options, secret: recipe.secret },
     );

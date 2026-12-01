@@ -166,6 +166,26 @@ describe("hashes table", () => {
     expect(secrets).toEqual([["c0ffee"], [null]]);
   });
 
+  it("keeps a lone hyphen a tool hashed as text, since only the CLI reads it as stdin", async () => {
+    const [compute] = await tools();
+    await compute.execute({ algorithm: "sha256", input: ["-", "abc"] }, {});
+
+    expect(await rows()).toMatchObject([
+      { digest: sha256("-"), input: "-" },
+      { digest: abc, input: "abc" },
+    ]);
+  });
+
+  it("leaves no row for the CLI's stdin, whose bytes a hyphen can't name", async () => {
+    const env = { ...process.env, XDG_DATA_HOME: data, HASHES_RECORD: "", HASHES_DIST: "1" };
+    const piped = run(process.execPath, [cli, "hash", "sha256", "-", "xyz"], { env });
+    piped.child.stdin?.end("abc");
+    const { stdout } = await piped;
+
+    expect(stdout).toContain(abc);
+    expect(await rows()).toMatchObject([{ digest: sha256("xyz"), input: "xyz" }]);
+  });
+
   it("stores bcrypt, whose answer also carries the crypt string", async () => {
     const [compute] = await tools();
     await compute.execute({ algorithm: "bcrypt", input: "pw", parameters: { cost: 4 } }, {});
