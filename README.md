@@ -141,7 +141,7 @@ claude mcp add --transport http hashes https://hashes.agntn.dev/mcp
 
 Remote inputs pass through a Cloudflare worker. Use public test vectors, never real passwords. Local MCP, Pi, OMP and `@agntn/hashes/ai` expose seven tools. Batch hashing takes up to 64 inputs per call. No need to make the model ask 64 times.
 
-Local tools keep digests in the `hashes` table at `$XDG_DATA_HOME/agntn/hashes.db` (`~/.local/share/agntn/hashes.db` by default). Forgot what made a digest? Look it up. Inputs, HMAC keys and Argon2 secrets are plain text, so treat the file as sensitive. Set `HASHES_RECORD=0` to disable recording.
+Local tools keep digests in the `hashes` table at `$XDG_DATA_HOME/agntn/hashes.db` (`~/.local/share/agntn/hashes.db` by default). Forgot what made a digest? Look it up. Inputs, HMAC keys, KDF passwords and Argon2 secrets are plain text, so treat the file as sensitive. Set `HASHES_RECORD=0` to disable recording.
 
 [Tools, arguments and host setup](https://hashes.agntn.dev/guide/agents)
 
