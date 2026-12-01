@@ -120,6 +120,7 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
+    "@agntn/databases": "catalog:deps",
     "@agntn/tools": "catalog:deps",
     "@modelcontextprotocol/server": "catalog:deps"
   },
@@ -157,9 +158,9 @@
     }
   },
   "engines": {
-    "node": ">=26"
+    "node": ">=26.1"
   },
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.23.0",
   "omp": {
     "extensions": [
       "./extensions/omp/hashes.ts"

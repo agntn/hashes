@@ -87,8 +87,9 @@ async function overMemory(
 /**
  * Creates an unconnected MCP server exposing the hash tools.
  *
+ * @param {readonly ToolDefinition[]} [tools] - The tools to serve, `hashesTools` unless given.
  * @returns {Server} Unconnected MCP server.
  */
-export function createMcpServer(): Server {
-  return createToolServer(serverInfo, hashesTools);
+export function createMcpServer(tools: readonly ToolDefinition[] = hashesTools): Server {
+  return createToolServer(serverInfo, tools);
 }

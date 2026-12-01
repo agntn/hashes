@@ -1,0 +1,63 @@
+-- Every digest the tools ever gave, with the recipe that gave it.
+CREATE TABLE hashes (
+  id INTEGER PRIMARY KEY,
+  digest TEXT NOT NULL,
+  algorithm TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  input TEXT NOT NULL,
+  input_encoding TEXT NOT NULL,
+  key TEXT,
+  key_encoding TEXT,
+  bit_length INTEGER,
+  rounds INTEGER,
+  chain TEXT,
+  output_length INTEGER,
+  passes INTEGER,
+  bits INTEGER,
+  variant TEXT,
+  -- TEXT, since an XXH64 seed past 2^63 turns REAL under INTEGER affinity and loses its digits.
+  seed TEXT,
+  salt TEXT,
+  n INTEGER,
+  r INTEGER,
+  p INTEGER,
+  key_length INTEGER,
+  iterations INTEGER,
+  digest_algorithm TEXT,
+  info TEXT,
+  iv_length INTEGER,
+  memory INTEGER,
+  parallelism INTEGER,
+  secret TEXT,
+  associated_data TEXT,
+  cost INTEGER,
+  at TEXT NOT NULL
+);
+
+CREATE INDEX hashes_digest ON hashes (digest);
+
+CREATE UNIQUE INDEX hashes_recipe ON hashes (
+  digest, algorithm, operation, input, input_encoding, ifnull(key, ''), ifnull(key_encoding, ''),
+  ifnull(bit_length, ''),
+  ifnull(rounds, ''),
+  ifnull(chain, ''),
+  ifnull(output_length, ''),
+  ifnull(passes, ''),
+  ifnull(bits, ''),
+  ifnull(variant, ''),
+  ifnull(seed, ''),
+  ifnull(salt, ''),
+  ifnull(n, ''),
+  ifnull(r, ''),
+  ifnull(p, ''),
+  ifnull(key_length, ''),
+  ifnull(iterations, ''),
+  ifnull(digest_algorithm, ''),
+  ifnull(info, ''),
+  ifnull(iv_length, ''),
+  ifnull(memory, ''),
+  ifnull(parallelism, ''),
+  ifnull(secret, ''),
+  ifnull(associated_data, ''),
+  ifnull(cost, '')
+);

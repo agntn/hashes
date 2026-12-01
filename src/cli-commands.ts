@@ -244,15 +244,18 @@ function printDigests(
  * salted digest cannot be reproduced without its salt and cost, so those go to stderr.
  *
  * @param result - The computed hash.
- * @returns {ToolResult<null>} The digest as text, or nothing once the bytes are out.
+ * @returns {ToolResult<DigestDetails>} The digest as text, or nothing once the bytes are out.
  */
-function printDigest(result: HashResult): ToolResult<null> {
+function printDigest(result: HashResult): ToolResult<DigestDetails> {
   if ("salt" in result.options) process.stderr.write(`${parameterText(result.options)}\n`);
   if (typeof result.digest === "string") {
-    return { content: [{ type: "text", text: result.digest }], details: null };
+    const encoding = listEncoding(String(result.options.encoding ?? "hex"));
+    const details = digestDetails(result, encoding);
+    return { content: [{ type: "text", text: result.digest }], details };
   }
   process.stdout.write(result.digest);
-  return { content: [], details: null };
+  const details = digestDetails({ ...result, digest: result.digest.toHex() }, "hex");
+  return { content: [], details };
 }
 
 /**
@@ -362,7 +365,7 @@ export const hmacCommand = defineTool({
     short: { encoding: "e" },
     json: false,
   },
-  execute: (params) => {
+  execute: (params): ToolResult<DigestDetails | { items: Array<DigestDetails | BatchError> }> => {
     const hash = resolveAlgorithm(params.algorithm);
     if (!hash.info().hmac) {
       throw new InvalidOptionError("algorithm", hash.name(), "has no HMAC mode");
