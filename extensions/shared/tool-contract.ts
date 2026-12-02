@@ -171,9 +171,9 @@ function parameterDescriptions() {
       "Expected digest. Hex ignores case and takes no 0x prefix, base64 and base64url keep case",
     expectedEncoding: "Encoding of the expected digest (default hex)",
     verifyMatch:
-      "digest (default) compares the whole digest. prefix takes expected as its leading hex digits, an odd count too",
+      "digest (default) compares the whole digest. prefix takes expected as its leading hex digits, an odd count too, with encoding left out",
     searchMatch:
-      "digest (default) wants the whole digest. prefix takes each digest as leading hex digits and tries every algorithm at least that long",
+      "digest (default) wants the whole digest. prefix takes each digest as leading hex digits, with encoding left out, and tries every algorithm at least that long",
     verifySalt:
       "KDFs only (scrypt, pbkdf2, argon2id, argon2i, argon2d, bcrypt, hkdf, evp-bytestokey): the salt in hex the expected digest was made with, required for scrypt, pbkdf2, argon2 and bcrypt",
     parameters:

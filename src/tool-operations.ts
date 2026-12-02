@@ -1164,13 +1164,14 @@ export function matchArgument(value: unknown, encoding: unknown): boolean {
  * @param name - The algorithm.
  * @param prefix - The prefix.
  * @param items - Every verdict, or the refusal of its input.
- * @returns {string} One line.
+ * @returns {string | undefined} One line, or nothing when no input was hashed.
  */
 export function prefixText(
   name: string,
   prefix: DigestPrefix,
   items: readonly (VerifyDetails | BatchError)[],
-): string {
+): string | undefined {
+  if (!items.some((item) => "match" in item)) return undefined;
   const needed = Math.ceil(prefix.bits / 8);
   const short = items.find((item) => "match" in item && item.digestLength < needed);
   if (short !== undefined && "digestLength" in short) {

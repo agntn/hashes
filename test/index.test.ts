@@ -3631,6 +3631,19 @@ describe("digest prefixes", () => {
     expect(found.items[1]?.recipe?.digest).toBeUndefined();
   });
 
+  it("hashes each algorithm once when a prefix and a whole digest share it", () => {
+    const words = { words: ["a", "b"] };
+    const prefix = digestPrefix("cf2e502d");
+    const alone = searchDigest(prefix, words);
+    const mixed = searchDigest(
+      [prefix, createHash("md5").update("x").digest().subarray(0, 4)],
+      words,
+    );
+
+    expect(mixed.total).toBe(alone.total);
+    expect(mixed.tried).toBe(mixed.total);
+  });
+
   it("refuses an algorithm shorter than the prefix", () => {
     const options = { words: ["a"], algorithms: ["crc32"] };
     expect(() => searchDigest(digestPrefix("cf2e502dff"), options)).toThrow(

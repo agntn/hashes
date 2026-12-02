@@ -247,19 +247,17 @@ function hashesPerText(scope: SearchScope): bigint {
 }
 
 /**
- * Counts the hashes a search holds over its lengths, refusing a total too large to be exact.
+ * Counts the hashes a search holds, refusing a total too large to be exact.
  *
- * @param scopes - What the search covers, per digest length.
+ * @param scope - What the search covers, each algorithm once.
  * @returns {number} Every hash it would compute without a match.
  */
-function searchSize(scopes: readonly SearchScope[]): number {
-  const [first] = scopes;
-  const perText = scopes.reduce((sum, scope) => sum + hashesPerText(scope), 0n);
-  const total = textCount(first!) * perText;
+function searchSize(scope: SearchScope): number {
+  const total = textCount(scope) * hashesPerText(scope);
   if (total > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new InvalidOptionError(
       "maxWords",
-      first!.maxWords,
+      scope.maxWords,
       `makes more than ${Number.MAX_SAFE_INTEGER} hashes, lower it to search the smaller combinations`,
     );
   }
@@ -818,10 +816,51 @@ interface SearchRun {
   readonly recipes: ReadonlyArray<DigestRecipe | undefined>;
 }
 
-/** One pass over the texts for every digest, each hash held against all targets of its length. */
+/** One algorithm of the search and the groups that try it. */
+interface Shared {
+  readonly reading: Reading;
+  readonly groups: readonly number[];
+}
+
+/**
+ * Lists every reading once, with the groups that try it: a prefix overlaps the other lengths.
+ *
+ * @param groups - The groups.
+ * @returns {Shared[]} The readings in the order they first appear.
+ */
+function sharedReadings(groups: readonly Group[]): Shared[] {
+  const byLabel = new Map<string, { reading: Reading; groups: number[] }>();
+  groups.forEach((group, index) => {
+    for (const reading of group.readings) {
+      const entry = byLabel.get(reading.label);
+      if (entry === undefined) byLabel.set(reading.label, { reading, groups: [index] });
+      else entry.groups.push(index);
+    }
+  });
+  return [...byLabel.values()];
+}
+
+/**
+ * Joins the groups' scopes into one with each algorithm once, for the total.
+ *
+ * @param groups - The groups.
+ * @param readings - Every algorithm once.
+ * @returns {SearchScope} The first group's scope over all the algorithms.
+ */
+function unionScope(groups: readonly Group[], readings: readonly Shared[]): SearchScope {
+  const all = readings.map((shared) => shared.reading);
+  return {
+    ...groups[0]!.scope,
+    algorithms: all.map((reading) => reading.label),
+    textOnly: all.filter((reading) => reading.textOnly).map((reading) => reading.label),
+  };
+}
+
+/** One pass over the texts for every digest, each hash held against all targets it could fit. */
 class Search {
   readonly #targets: readonly SearchTarget[];
   readonly #groups: readonly Group[];
+  readonly #readings: readonly Shared[];
   readonly #total: number;
   readonly #limit: number;
   readonly #byteLimit: number;
@@ -840,7 +879,8 @@ class Search {
   ) {
     this.#targets = targets;
     this.#groups = groups;
-    this.#total = searchSize(groups.map((group) => group.scope));
+    this.#readings = sharedReadings(groups);
+    this.#total = searchSize(unionScope(groups, this.#readings));
     this.#limit = options.limit ?? Infinity;
     this.#byteLimit = options.byteLimit ?? Infinity;
     this.#onProgress = options.onProgress;
@@ -857,8 +897,9 @@ class Search {
    */
   run(): SearchRun {
     for (const candidate of candidatesOf(this.#groups[0]!.scope)) {
-      for (let index = 0; index < this.#groups.length; index++) {
-        if (this.#group(candidate, index) === "limit") return this.#ended(true);
+      for (const shared of this.#readings) {
+        if (!this.#wanted(shared.groups)) continue;
+        if (this.#candidate(candidate, shared) === "limit") return this.#ended(true);
         if (this.#left === 0) return this.#ended(false);
       }
     }
@@ -876,18 +917,13 @@ class Search {
   }
 
   /**
-   * Hashes one text with every algorithm of one group, while the group has digests left.
+   * Tells whether any of the groups still has a digest without a recipe.
    *
-   * @param candidate - The text and its recipe.
-   * @param index - The group.
-   * @returns {"limit" | undefined} `limit` when the limit ended it.
+   * @param groups - The groups.
+   * @returns {boolean} Whether hashing for them can still explain something.
    */
-  #group(candidate: Candidate, index: number): "limit" | undefined {
-    for (const reading of this.#groups[index]!.readings) {
-      if (this.#pending[index] === 0) return undefined;
-      if (this.#candidate(candidate, index, reading) === "limit") return "limit";
-    }
-    return undefined;
+  #wanted(groups: readonly number[]): boolean {
+    return groups.some((index) => this.#pending[index]! > 0);
   }
 
   /**
@@ -905,33 +941,22 @@ class Search {
   }
 
   /**
-   * Tells whether a digest equals one of the group's digests still without a recipe.
+   * Gives a recipe to every digest of the groups that a digest explains, a prefix's with it.
    *
-   * @param index - The group.
-   * @param digest - What a candidate hashed to.
-   * @returns {boolean} Whether it explains one.
-   */
-  #hits(index: number, digest: Uint8Array): boolean {
-    return this.#groups[index]!.targets.some(
-      (at) => this.#recipes[at] === undefined && hitsTarget(digest, this.#targets[at]!),
-    );
-  }
-
-  /**
-   * Gives a recipe to every digest of the group that it explains, a prefix's with the digest.
-   *
-   * @param index - The group.
+   * @param groups - The groups that try the algorithm.
    * @param digest - What the recipe hashes to.
-   * @param recipe - The recipe.
+   * @param recipe - The recipe, built only on a hit.
    */
-  #record(index: number, digest: Uint8Array, recipe: DigestRecipe): void {
-    for (const at of this.#groups[index]!.targets) {
-      const target = this.#targets[at]!;
-      if (this.#recipes[at] !== undefined || !hitsTarget(digest, target)) continue;
-      this.#recipes[at] =
-        target instanceof Uint8Array ? recipe : { ...recipe, digest: digest.toHex() };
-      this.#pending[index]!--;
-      this.#left--;
+  #record(groups: readonly number[], digest: Uint8Array, recipe: () => DigestRecipe): void {
+    for (const index of groups) {
+      for (const at of this.#groups[index]!.targets) {
+        const target = this.#targets[at]!;
+        if (this.#recipes[at] !== undefined || !hitsTarget(digest, target)) continue;
+        this.#recipes[at] =
+          target instanceof Uint8Array ? recipe() : { ...recipe(), digest: digest.toHex() };
+        this.#pending[index]!--;
+        this.#left--;
+      }
     }
   }
 
@@ -939,20 +964,20 @@ class Search {
    * Hashes one text with one algorithm, then again round after round in each chain.
    *
    * @param candidate - The text and its recipe.
-   * @param index - The group.
-   * @param reading - The algorithm.
+   * @param shared - The algorithm and the groups that try it.
    * @returns {"limit" | undefined} `limit` when the limit ended it.
    */
-  #candidate(candidate: Candidate, index: number, reading: Reading): "limit" | undefined {
+  #candidate(candidate: Candidate, shared: Shared): "limit" | undefined {
+    const { reading, groups } = shared;
     const input = toBytes(candidate.input);
     if (!this.#next(input.length)) return "limit";
     const first = digestOf(reading, input);
-    if (this.#hits(index, first)) this.#record(index, first, recipeOf(candidate, reading, 1));
-    const { scope } = this.#groups[index]!;
+    this.#record(groups, first, () => recipeOf(candidate, reading, 1));
+    const { scope } = this.#groups[0]!;
     if (scope.rounds === 1) return undefined;
     for (const chain of chainsFor(scope, reading.textOnly)) {
-      if (this.#pending[index] === 0) return undefined;
-      if (this.#chain(candidate, index, reading, first, chain) === "limit") return "limit";
+      if (!this.#wanted(groups)) return undefined;
+      if (this.#chain(candidate, shared, first, chain) === "limit") return "limit";
     }
     return undefined;
   }
@@ -961,27 +986,25 @@ class Search {
    * Hashes a digest again round after round in one chain, while the group has digests left.
    *
    * @param candidate - The text and its recipe.
-   * @param index - The group.
-   * @param reading - The algorithm.
+   * @param shared - The algorithm and the groups that try it.
    * @param first - The first round's digest.
    * @param chain - What each next round hashes.
    * @returns {"limit" | undefined} `limit` when the limit ended it.
    */
   #chain(
     candidate: Candidate,
-    index: number,
-    reading: Reading,
+    shared: Shared,
     first: Uint8Array,
     chain: SearchChain,
   ): "limit" | undefined {
-    const { rounds } = this.#groups[index]!.scope;
+    const { reading, groups } = shared;
+    const { rounds } = this.#groups[0]!.scope;
     let digest = first;
-    for (let round = 2; round <= rounds && this.#pending[index]! > 0; round++) {
+    for (let round = 2; round <= rounds && this.#wanted(groups); round++) {
       if (!this.#next(chain === "bytes" ? digest.length : digest.length * 2)) return "limit";
       digest = nextRound(reading, digest, chain);
-      if (this.#hits(index, digest)) {
-        this.#record(index, digest, recipeOf(candidate, reading, round, chain));
-      }
+      const reached = round;
+      this.#record(groups, digest, () => recipeOf(candidate, reading, reached, chain));
     }
     return undefined;
   }

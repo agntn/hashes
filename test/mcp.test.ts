@@ -1497,6 +1497,14 @@ describe("hashes MCP server", () => {
     );
     expect(unchecked({ match: "prefix", expected: "0xcf" })).toThrow("without a 0x prefix");
     expect(unchecked({ match: "Prefix" })).toThrow("use one of digest, prefix");
+    const none = hashVerify({
+      algorithm: "ntlm",
+      input: ["ff"],
+      inputEncoding: "hex",
+      expected: "cf",
+      match: "prefix",
+    });
+    expect(none.content[0]?.text).not.toContain("Compared");
   });
 
   it("searches for the words behind a published prefix", async () => {
