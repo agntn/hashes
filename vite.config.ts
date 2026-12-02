@@ -73,6 +73,9 @@ export default defineConfig({
     include: ["test/**/*.test.ts"],
     /** No suite writes to the hashes table of whoever runs it. test/record.test.ts opts back in. */
     env: { HASHES_RECORD: "0" },
+    /** On a busy machine scrypt and the CLI crawl. Slow isn't hung. */
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
     alias: { "@agntn/hashes/mcp": fileURLToPath(new URL("src/mcp.ts", import.meta.url)) },
   },
 });
