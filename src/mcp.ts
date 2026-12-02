@@ -6,6 +6,7 @@ import {
 } from "@agntn/tools/mcp";
 import type { CallToolResult, Server, Tool } from "@modelcontextprotocol/server";
 import { MAX_SCRYPT_MEMORY } from "../extensions/shared/tool-contract.ts";
+import { recordHashes, recordedTools } from "./record.ts";
 import { serverInfo } from "./server-info.ts";
 import { hashesTools } from "./tools.ts";
 
@@ -28,6 +29,7 @@ export interface CallToolOptions {
 
 /**
  * Runs one tool the way `tools/call` of `hashes mcp` does, errors as results, never as a throw.
+ * Keeps each digest like `hashes mcp` too, unless `HASHES_RECORD=0`.
  *
  * @param {string} name - The tool's name, such as `hashes_compute`.
  * @param {Readonly<Record<string, unknown>>} args - The arguments the client sent.
@@ -40,7 +42,7 @@ export async function callTool(
   options: Readonly<CallToolOptions> = {},
 ): Promise<CallToolResult> {
   const { signal, maxMemory } = options;
-  const tools = maxMemory === undefined ? hashesTools : memoryCappedTools(maxMemory);
+  const tools = recordHashes(maxMemory === undefined ? hashesTools : memoryCappedTools(maxMemory));
   return await answerCall(serverInfo, tools, name, args, signal === undefined ? {} : { signal });
 }
 
@@ -87,9 +89,9 @@ async function overMemory(
 /**
  * Creates an unconnected MCP server exposing the hash tools.
  *
- * @param {readonly ToolDefinition[]} [tools] - The tools to serve, `hashesTools` unless given.
+ * @param {readonly ToolDefinition[]} [tools] - The tools to serve, `recordedTools()` unless given.
  * @returns {Server} Unconnected MCP server.
  */
-export function createMcpServer(tools: readonly ToolDefinition[] = hashesTools): Server {
+export function createMcpServer(tools: readonly ToolDefinition[] = recordedTools()): Server {
   return createToolServer(serverInfo, tools);
 }

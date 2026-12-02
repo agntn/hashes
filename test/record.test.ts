@@ -14,6 +14,7 @@ import { loadPiExtension } from "./fixtures/pi-host.ts";
 
 const run = promisify(execFile);
 const cli = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
+const mcp = new URL("../dist/mcp.mjs", import.meta.url).href;
 const piExtension = fileURLToPath(new URL("../extensions/pi/hashes.ts", import.meta.url));
 /* SHA-256 from Node, the oracle every row is checked against. */
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -265,6 +266,27 @@ describe("hashes table", () => {
       .execute("call-1", { algorithm: "sha256", input: "abc" }, undefined, undefined, host.context);
 
     expect(await rows()).toMatchObject([{ digest: abc, input: "abc" }]);
+  });
+
+  it("records what a host gets from the built @agntn/hashes/mcp", async () => {
+    const env = { ...process.env, XDG_DATA_HOME: data, HASHES_RECORD: "" };
+    const host = `
+      import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+      const { callTool, createMcpServer } = await import(${JSON.stringify(mcp)});
+      await callTool("hashes_compute", { algorithm: "sha256", input: "abc" });
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "host", version: "1.0.0" });
+      await Promise.all([createMcpServer().connect(serverSide), client.connect(clientSide)]);
+      const args = { algorithm: "sha256", input: "xyz" };
+      await client.callTool({ name: "hashes_compute", arguments: args });
+      await client.close();
+    `;
+    await run(process.execPath, ["--input-type=module", "-e", host], { env });
+
+    expect(await rows()).toMatchObject([
+      { digest: abc, input: "abc" },
+      { digest: sha256("xyz"), input: "xyz" },
+    ]);
   });
 
   it("records the built CLI's own hash, hmac and verify, migrations shipped beside it", async () => {
