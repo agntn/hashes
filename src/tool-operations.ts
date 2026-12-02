@@ -16,6 +16,7 @@ import { EXTENSION_ONE_ROUND, extendDigest, secretLengths } from "./core/extend.
 import { HMAC_ONE_ROUND } from "./core/fixed-hash.ts";
 import { identifyDigest, identityText, type DigestIdentity } from "./core/identify.ts";
 import {
+  prefixNote,
   searchDigest,
   searchText,
   type DigestSearch,
@@ -23,8 +24,16 @@ import {
   type SearchCase,
   type SearchChain,
   type SearchDigestOptions,
+  type SearchTarget,
 } from "./core/search.ts";
-import { assertDrawnOptions, assertExpected, lengthFixes } from "./core/verify.ts";
+import {
+  assertDrawnOptions,
+  assertExpected,
+  digestPrefix,
+  lengthFixes,
+  prefixMatches,
+  type DigestPrefix,
+} from "./core/verify.ts";
 import {
   InvalidOptionError,
   MissingOptionError,
@@ -37,6 +46,7 @@ import {
   type HashResult,
 } from "./index.ts";
 import {
+  DIGEST_MATCHES,
   DIGEST_PATTERN,
   INPUT_ENCODINGS,
   MAX_ALGORITHM_LENGTH,
@@ -118,6 +128,7 @@ export const TOOL_ARGUMENTS: Record<ToolName, readonly string[]> = {
     "inputEncoding",
     "expected",
     "encoding",
+    "match",
     "salt",
     "parameters",
   ],
@@ -136,6 +147,7 @@ export const TOOL_ARGUMENTS: Record<ToolName, readonly string[]> = {
   hashes_digest_search: [
     "digest",
     "encoding",
+    "match",
     "words",
     "minWords",
     "maxWords",
@@ -172,8 +184,10 @@ export interface DigestDetails {
 export interface VerifyDetails extends DigestDetails {
   match: boolean;
   expected: string;
-  /** Bytes the expected digest spells, which `digestLength` has to equal for a match. */
+  /** Bytes the expected digest spells; a whole digest needs `digestLength` equal to it. */
   expectedLength: number;
+  /** Bits a prefix covered, set when `match: "prefix"` compared only the leading digits. */
+  bits?: number;
 }
 
 /** A mismatch no input could turn into a match, since the lengths differ. */
@@ -1045,7 +1059,8 @@ export function hashVerify(
   const expected = textArgument("expected", params.expected, MAX_EXPECTED_LENGTH).trim();
   if (expected === "") throw new InvalidOptionError("expected", "", "must not be empty");
   const encoding = encodingArgument(params.encoding);
-  const expectedLength = toolExpected(expected, encoding).length;
+  const prefix = matchArgument(params.match, params.encoding) ? digestPrefix(expected) : undefined;
+  const expectedLength = prefix?.bytes.length ?? toolExpected(expected, encoding).length;
   const options = algorithmOptions(
     algorithm,
     params.salt,
@@ -1053,12 +1068,14 @@ export function hashVerify(
     TOOL_ARGUMENTS.hashes_verify,
   );
   assertDrawnOptions(algorithm.info(), options);
-  const verdict = (input: HashInput): VerifyDetails => {
-    const result = algorithm.hash(input, { encoding, ...options } as HashOptions);
-    const match = digestMatches(result, expected);
-    return { ...digestDetails(result, encoding), expected, expectedLength, match };
-  };
+  const verdict = (input: HashInput): VerifyDetails =>
+    verdictOf(algorithm.hash(input, { encoding, ...options } as HashOptions), {
+      expected,
+      expectedLength,
+      prefix,
+    });
   const lengthNote = (items: readonly (VerifyDetails | BatchError)[]): string | undefined => {
+    if (prefix !== undefined) return prefixText(algorithm.name(), prefix, items);
     const mismatch = lengthMismatch(algorithm, options, items);
     return mismatch && lengthText(algorithm.name(), mismatch);
   };
@@ -1099,6 +1116,67 @@ export function lengthMismatch(
   const shared = verdicts.every((item) => !item.match && item.digestLength === actual);
   if (!shared || expected === actual) return undefined;
   return { expected, actual, fixes: lengthFixes(hash, options, actual, expected) };
+}
+
+/**
+ * Compares one computed digest with the expected one, whole or by its hex prefix.
+ *
+ * @param result - The digest, in the encoding the expected one is written in.
+ * @param expected - The expected digest, its byte length and the prefix it reads as, if any.
+ * @returns {VerifyDetails} The verdict.
+ */
+export function verdictOf(
+  result: HashResult,
+  expected: Readonly<{ expected: string; expectedLength: number; prefix?: DigestPrefix }>,
+): VerifyDetails {
+  const { prefix, ...wanted } = expected;
+  const details = { ...digestDetails(result, result.encoding as TextEncoding), ...wanted };
+  if (prefix === undefined) return { ...details, match: digestMatches(result, wanted.expected) };
+  const bytes = Uint8Array.fromHex(details.digest);
+  return { ...details, match: prefixMatches(bytes, prefix), bits: prefix.bits };
+}
+
+/**
+ * Reads the match argument, which only hex can take as a prefix.
+ *
+ * @param value - The match argument as passed.
+ * @param encoding - The encoding argument as passed.
+ * @returns {boolean} Whether to compare a prefix.
+ */
+export function matchArgument(value: unknown, encoding: unknown): boolean {
+  if (value === undefined || value === "digest") return false;
+  if (value !== "prefix") {
+    throw new InvalidOptionError("match", value, `use one of ${DIGEST_MATCHES.join(", ")}`);
+  }
+  if (encoding !== undefined && encoding !== "hex") {
+    throw new InvalidOptionError(
+      "encoding",
+      encoding,
+      "a prefix is hex digits; leave encoding out",
+    );
+  }
+  return true;
+}
+
+/**
+ * Names what a prefix covered, or that the digests were too short to hold it.
+ *
+ * @param name - The algorithm.
+ * @param prefix - The prefix.
+ * @param items - Every verdict, or the refusal of its input.
+ * @returns {string} One line.
+ */
+export function prefixText(
+  name: string,
+  prefix: DigestPrefix,
+  items: readonly (VerifyDetails | BatchError)[],
+): string {
+  const needed = Math.ceil(prefix.bits / 8);
+  const short = items.find((item) => "match" in item && item.digestLength < needed);
+  if (short !== undefined && "digestLength" in short) {
+    return `The ${prefix.bits}-bit prefix needs ${counted(needed, "byte")}, ${name} gave ${short.digestLength}: pick an algorithm at least that long.`;
+  }
+  return `Compared a ${prefixNote(prefix.bits)}.`;
 }
 
 /**
@@ -1162,9 +1240,16 @@ function verifyResult(
   note: string | undefined,
 ): ToolResult<VerifyDetails> {
   const lines = details.match
-    ? [`MATCH: ${name} digest equals the expected value`, details.digest]
+    ? [
+        details.bits === undefined
+          ? `MATCH: ${name} digest equals the expected value`
+          : `MATCH: ${name} digest starts with the expected prefix`,
+        details.digest,
+      ]
     : [
-        `MISMATCH: ${name} digest differs`,
+        details.bits === undefined
+          ? `MISMATCH: ${name} digest differs`
+          : `MISMATCH: ${name} digest starts otherwise`,
         `expected ${shown(details.expected)}`,
         `actual   ${details.digest}`,
       ];
@@ -1418,22 +1503,25 @@ function countArgument(name: string, value: unknown, maximum: number): number | 
 }
 
 /**
- * Reads the digest argument of a search: one digest, or a list of up to `MAX_BATCH_DIGESTS`.
+ * Reads the digest argument of a search: one digest, or a list of up to `MAX_BATCH_DIGESTS`, each
+ * a prefix when `match` says so.
  *
- * @param digest - The argument as passed.
- * @param encoding - How the digests are written.
- * @returns {Uint8Array | Uint8Array[]} The bytes, a list for a list.
+ * @param params - The digest, its encoding and how to match it, as passed.
+ * @returns {SearchTarget | SearchTarget[]} The bytes or prefixes, a list for a list.
  */
 function searchTargets(
-  digest: HashDigestSearchParams["digest"],
-  encoding: HashResult["encoding"],
-): Uint8Array | Uint8Array[] {
+  params: Pick<HashDigestSearchParams, "digest" | "encoding" | "match">,
+): SearchTarget | SearchTarget[] {
+  const { digest } = params;
+  const prefix = matchArgument(params.match, params.encoding);
+  const encoding = encodingArgument(params.encoding);
+  const read = (text: string, name: string): SearchTarget =>
+    prefix ? digestPrefix(text, name) : toolExpected(text, encoding, name);
   if (!Array.isArray(digest)) {
-    const one = textArgument("digest", digest, MAX_EXPECTED_LENGTH).trim();
-    return toolExpected(one, encoding, "digest");
+    return read(textArgument("digest", digest, MAX_EXPECTED_LENGTH).trim(), "digest");
   }
   const digests = listArgument("digest", digest, MAX_BATCH_DIGESTS, MAX_EXPECTED_LENGTH) ?? [];
-  return digests.map((each, index) => toolExpected(each.trim(), encoding, `digest ${index + 1}`));
+  return digests.map((each, index) => read(each.trim(), `digest ${index + 1}`));
 }
 
 /**
@@ -1458,7 +1546,7 @@ export function hashDigestSearch(
   onProgress?: SearchDigestOptions["onProgress"],
 ): ToolResult<DigestSearch | DigestSearchBatch> {
   assertArguments("hashes_digest_search", params);
-  const target = searchTargets(params.digest, encodingArgument(params.encoding));
+  const target = searchTargets(params);
   const words = listArgument("words", params.words, MAX_SEARCH_WORDS, MAX_WORD_LENGTH);
   if (words === undefined) throw new MissingOptionError("words");
   const options: SearchDigestOptions = {

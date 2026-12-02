@@ -413,6 +413,20 @@ export function lengthChoices(
   info: AlgorithmInfo,
   length: number,
 ): Array<Record<string, number | string>> {
+  const hash = create(name);
+  return choiceSets(info).filter((set) => {
+    const options = { ...set, encoding: "binary" } as HashOptions;
+    return hash.hash(new Uint8Array(0), options).digestLength === length;
+  });
+}
+
+/**
+ * Lists every set of option values with `choices` that changes at least one from its default.
+ *
+ * @param info - The algorithm's metadata.
+ * @returns {Array<Record<string, number | string>>} Each set, by option name.
+ */
+export function choiceSets(info: AlgorithmInfo): Array<Record<string, number | string>> {
   let sets: Array<Record<string, number | string>> = [{}];
   for (const option of info.options) {
     const others = (option.choices ?? []).filter((choice) => choice !== option.default);
@@ -421,12 +435,7 @@ export function lengthChoices(
       ...others.map((choice) => ({ ...set, [option.name]: choice })),
     ]);
   }
-  const hash = create(name);
-  return sets.filter((set) => {
-    if (Object.keys(set).length === 0) return false;
-    const options = { ...set, encoding: "binary" } as HashOptions;
-    return hash.hash(new Uint8Array(0), options).digestLength === length;
-  });
+  return sets.filter((set) => Object.keys(set).length > 0);
 }
 
 /**

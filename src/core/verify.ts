@@ -79,6 +79,90 @@ export function digestMatches(result: HashResult, expected: string): boolean {
   return difference === 0;
 }
 
+/** The leading bits of a digest, as a puzzle publishes them next to a clue. */
+export interface DigestPrefix {
+  /** The bits, from the first byte on; those past `bits` in the last byte are ignored. */
+  readonly bytes: Uint8Array;
+  /** How many leading bits count, at least 1 and at most 8 per byte of `bytes`. */
+  readonly bits: number;
+}
+
+/**
+ * Reads the leading hex digits of a digest. An odd count is fine: the last digit is half a byte.
+ *
+ * @param hex - The digits, case ignored, surrounding whitespace trimmed.
+ * @param name - The argument that carried them, for the error.
+ * @returns {DigestPrefix} The bytes and how many bits of them count.
+ */
+export function digestPrefix(hex: string, name = "expected"): DigestPrefix {
+  const digits = hex.trim();
+  if (!/^[0-9A-Fa-f]+$/.test(digits)) {
+    throw new InvalidOptionError(
+      name,
+      `${hex.length} characters`,
+      "a prefix must be hex digits, without a 0x prefix",
+    );
+  }
+  const even = digits.length % 2 === 0 ? digits : `${digits}0`;
+  return { bytes: Uint8Array.fromHex(even), bits: digits.length * 4 };
+}
+
+/**
+ * Checks a prefix's bit count against its bytes.
+ *
+ * @param prefix - The prefix.
+ * @param name - The argument that carried it, for the error.
+ */
+export function assertPrefix(prefix: DigestPrefix, name = "prefix"): void {
+  const { bits, bytes } = prefix;
+  if (!Number.isInteger(bits) || bits < 1 || bits > bytes.length * 8) {
+    throw new InvalidOptionError(
+      name,
+      bits,
+      `bits must be a whole number from 1 to ${bytes.length * 8}`,
+    );
+  }
+}
+
+/**
+ * Tells whether a digest starts with a prefix, in constant time. A half byte masks the next digit.
+ *
+ * @param digest - The digest's bytes.
+ * @param prefix - The leading bits it should have.
+ * @returns {boolean} False for a digest shorter than the prefix.
+ */
+export function prefixMatches(digest: Uint8Array, prefix: DigestPrefix): boolean {
+  assertPrefix(prefix);
+  const whole = Math.floor(prefix.bits / 8);
+  const rest = prefix.bits % 8;
+  const length = whole + (rest > 0 ? 1 : 0);
+  if (digest.length < length) return false;
+  let difference = 0;
+  for (let i = 0; i < whole; i++) difference |= digest[i]! ^ prefix.bytes[i]!;
+  if (rest > 0) difference |= (digest[whole]! ^ prefix.bytes[whole]!) & (0xff << (8 - rest)) & 0xff;
+  return difference === 0;
+}
+
+/**
+ * Writes a prefix the way an answer names it: its hex digits.
+ *
+ * @param prefix - The prefix.
+ * @returns {string} The digits, one per four bits, rounded up.
+ */
+export function prefixHex(prefix: DigestPrefix): string {
+  return prefix.bytes.toHex().slice(0, Math.ceil(prefix.bits / 4));
+}
+
+/**
+ * Says how often a wrong input passes a prefix.
+ *
+ * @param bits - The bits the prefix covers.
+ * @returns {string} `1 in 256`, or `1 in 2^32` past 16 bits.
+ */
+export function prefixOdds(bits: number): string {
+  return bits <= 16 ? `1 in ${2 ** bits}` : `1 in 2^${bits}`;
+}
+
 /**
  * Lists the single option changes, HAVAL's `bits`, a KDF's `keyLength` or a SHAKE's `outputLength`,
  * that give `length`.

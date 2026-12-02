@@ -6,6 +6,7 @@
 
 import { Type, type TObject, type TProperties } from "@agntn/tools";
 import {
+  DIGEST_MATCHES,
   DIGEST_PATTERN,
   HASH_CATEGORIES,
   INPUT_ENCODINGS,
@@ -118,6 +119,7 @@ export const hashVerifySchema = closed({
     description: d.expected,
   }),
   encoding: Type.Optional(Type.Enum(TEXT_ENCODINGS, { description: d.expectedEncoding })),
+  match: Type.Optional(Type.Enum(DIGEST_MATCHES, { description: d.verifyMatch })),
   salt: Type.Optional(Type.String({ pattern: SALT_PATTERN, description: d.verifySalt })),
   parameters,
 });
@@ -159,6 +161,7 @@ export const hashDigestSearchSchema = closed({
     { description: d.targetDigest },
   ),
   encoding: Type.Optional(Type.Enum(TEXT_ENCODINGS, { description: d.targetEncoding })),
+  match: Type.Optional(Type.Enum(DIGEST_MATCHES, { description: d.searchMatch })),
   words: Type.Array(Type.String({ minLength: 1, maxLength: MAX_WORD_LENGTH }), {
     minItems: 1,
     maxItems: MAX_SEARCH_WORDS,
