@@ -18,5 +18,5 @@ export default async function hashesExtension(pi: ExtensionAPI): Promise<void> {
   const { recordedTools } = (await import(
     existsSync(fileURLToPath(sourceModuleUrl)) ? sourceModuleUrl.href : distributionModuleUrl.href
   )) as typeof HashRecord;
-  registerPiTools(pi, recordedTools());
+  registerPiTools(pi, recordedTools("pi"));
 }

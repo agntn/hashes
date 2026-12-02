@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { applyMigrations, open } from "@agntn/databases";
 import { read } from "@agntn/databases/sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { builtinAlgorithms, create } from "../src/index.ts";
@@ -27,7 +28,7 @@ const tableFile = (): string => join(data, "agntn", "hashes.db");
 
 /* Rows of the table, oldest first, without id and time. */
 async function rows(where = ""): Promise<Record<string, unknown>[]> {
-  const sql = `SELECT digest, algorithm, operation, input, input_encoding, key, key_encoding, rounds, chain, salt FROM hashes ${where} ORDER BY id`;
+  const sql = `SELECT digest, sources, algorithm, operation, input, input_encoding, key, key_encoding, rounds, chain, salt FROM hashes ${where} ORDER BY id`;
   const { columns, rows: values } = await read(tableFile(), { sql });
   return values.map((row) =>
     Object.fromEntries(columns.map((column, at) => [column.name, row[at]])),
@@ -35,8 +36,10 @@ async function rows(where = ""): Promise<Record<string, unknown>[]> {
 }
 
 /* A fresh copy of the module, so each test opens its own file. */
-const tools = async (): Promise<ReturnType<typeof import("../src/record.ts").recordedTools>> =>
-  (await import("../src/record.ts")).recordedTools();
+const tools = async (
+  source: import("../src/record.ts").Source = "api",
+): Promise<ReturnType<typeof import("../src/record.ts").recordedTools>> =>
+  (await import("../src/record.ts")).recordedTools(source);
 
 beforeEach(async () => {
   data = await mkdtemp(join(tmpdir(), "hashes-record-"));
@@ -58,6 +61,7 @@ describe("hashes table", () => {
     expect(await rows(`WHERE digest = '${abc}'`)).toEqual([
       {
         digest: abc,
+        sources: '["api"]',
         algorithm: "sha256",
         operation: "hash",
         input: "abc",
@@ -213,6 +217,32 @@ describe("hashes table", () => {
     expect(await rows()).toHaveLength(1);
   });
 
+  it("lists every surface that gave a recipe, each once", async () => {
+    const [fromPi] = await tools("pi");
+    const [fromCli] = await tools("cli");
+    await fromPi.execute({ algorithm: "sha256", input: "abc" }, {});
+    await fromCli.execute({ algorithm: "sha256", input: "abc" }, {});
+    await fromPi.execute({ algorithm: "sha256", input: "abc" }, {});
+
+    expect(await rows()).toMatchObject([{ digest: abc, sources: '["cli","pi"]' }]);
+  });
+
+  it("adds a surface to a row stored before sources existed", async () => {
+    await mkdir(join(data, "agntn"), { recursive: true });
+    await writeFile(tableFile(), "");
+    const db = await open(`sqlite:${tableFile()}`);
+    const directory = fileURLToPath(new URL("../migrations", import.meta.url));
+    await applyMigrations(db, { directory, to: "0001_hashes.sql" });
+    await db.execute(
+      `INSERT INTO hashes (digest, algorithm, operation, input, input_encoding, at)
+       VALUES ('${abc}', 'sha256', 'hash', 'abc', 'utf8', '2026-12-01T00:00:00.000Z')`,
+    );
+    const [compute] = await tools("mcp");
+    await compute.execute({ algorithm: "sha256", input: "abc" }, {});
+
+    expect(await rows()).toMatchObject([{ digest: abc, sources: '["mcp"]' }]);
+  });
+
   it("stores the digest a verify computed, match or not", async () => {
     const [, , verify] = await tools();
     await verify.execute({ algorithm: "sha256", input: "abc", expected: sha256("abd") }, {});
@@ -265,7 +295,7 @@ describe("hashes table", () => {
       .tool("hashes_compute")
       .execute("call-1", { algorithm: "sha256", input: "abc" }, undefined, undefined, host.context);
 
-    expect(await rows()).toMatchObject([{ digest: abc, input: "abc" }]);
+    expect(await rows()).toMatchObject([{ digest: abc, input: "abc", sources: '["pi"]' }]);
   });
 
   it("records what a host gets from the built @agntn/hashes/mcp", async () => {
@@ -284,8 +314,8 @@ describe("hashes table", () => {
     await run(process.execPath, ["--input-type=module", "-e", host], { env });
 
     expect(await rows()).toMatchObject([
-      { digest: abc, input: "abc" },
-      { digest: sha256("xyz"), input: "xyz" },
+      { digest: abc, input: "abc", sources: '["api"]' },
+      { digest: sha256("xyz"), input: "xyz", sources: '["mcp"]' },
     ]);
   });
 
@@ -297,9 +327,9 @@ describe("hashes table", () => {
 
     expect(stdout.trim()).toBe(abc);
     expect(await rows()).toMatchObject([
-      { digest: abc, input: "abc", operation: "hash" },
-      { input: "message", key: "secret", operation: "hmac" },
-      { digest: sha256("xyz"), input: "xyz" },
+      { digest: abc, input: "abc", operation: "hash", sources: '["cli"]' },
+      { input: "message", key: "secret", operation: "hmac", sources: '["cli"]' },
+      { digest: sha256("xyz"), input: "xyz", sources: '["cli"]' },
     ]);
   });
 });

@@ -42,7 +42,10 @@ export async function callTool(
   options: Readonly<CallToolOptions> = {},
 ): Promise<CallToolResult> {
   const { signal, maxMemory } = options;
-  const tools = recordHashes(maxMemory === undefined ? hashesTools : memoryCappedTools(maxMemory));
+  const tools = recordHashes(
+    maxMemory === undefined ? hashesTools : memoryCappedTools(maxMemory),
+    "api",
+  );
   return await answerCall(serverInfo, tools, name, args, signal === undefined ? {} : { signal });
 }
 
@@ -89,9 +92,9 @@ async function overMemory(
 /**
  * Creates an unconnected MCP server exposing the hash tools.
  *
- * @param {readonly ToolDefinition[]} [tools] - The tools to serve, `recordedTools()` unless given.
+ * @param {readonly ToolDefinition[]} [tools] - The tools to serve, recorded as `mcp` unless given.
  * @returns {Server} Unconnected MCP server.
  */
-export function createMcpServer(tools: readonly ToolDefinition[] = recordedTools()): Server {
+export function createMcpServer(tools: readonly ToolDefinition[] = recordedTools("mcp")): Server {
   return createToolServer(serverInfo, tools);
 }

@@ -119,5 +119,5 @@ const renderers: Readonly<Record<string, OmpRenderers>> = {
 export default async function hashesExtension(pi: ExtensionAPI): Promise<void> {
   pi.setLabel("Hashes");
   const { recordedTools } = await loadTools();
-  registerOmpTools(pi, recordedTools(), { Text, renderers });
+  registerOmpTools(pi, recordedTools("omp"), { Text, renderers });
 }
