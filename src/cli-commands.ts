@@ -13,7 +13,11 @@ import {
   type TString,
   type ToolResult,
 } from "@agntn/tools";
-import { INPUT_ENCODINGS, TEXT_ENCODINGS } from "../extensions/shared/tool-contract.ts";
+import {
+  DIGEST_MATCHES,
+  INPUT_ENCODINGS,
+  TEXT_ENCODINGS,
+} from "../extensions/shared/tool-contract.ts";
 import { ENCODING_OPTION, decodeInput, parameterText, type InputEncoding } from "./core/digest.ts";
 import { HashError, quoted, shown } from "./core/errors.ts";
 import { HMAC_ONE_ROUND } from "./core/fixed-hash.ts";
@@ -24,8 +28,14 @@ import {
   type SearchCase,
   type SearchChain,
   type SearchDigestOptions,
+  type SearchTarget,
 } from "./core/search.ts";
-import { assertDrawnOptions, assertExpected } from "./core/verify.ts";
+import {
+  assertDrawnOptions,
+  assertExpected,
+  digestPrefix,
+  type DigestPrefix,
+} from "./core/verify.ts";
 import { plainLine } from "./core/manifest.ts";
 import {
   checkManifest,
@@ -40,7 +50,6 @@ import {
   builtinAlgorithms,
   checkedParameters,
   create,
-  digestMatches,
   oneRoundOptions,
   parameterOptions,
   resolveAlgorithm,
@@ -56,7 +65,10 @@ import {
   digestDetails,
   digestLines,
   lengthMismatch,
+  matchArgument,
+  prefixText,
   settled,
+  verdictOf,
   verifyListText,
   type BatchError,
   type DigestDetails,
@@ -404,6 +416,11 @@ export const verifyCommand = defineTool({
         description: "Encoding of the expected digest: hex, base64, base64url",
       }),
     ),
+    match: Type.Optional(
+      Type.Enum(DIGEST_MATCHES, {
+        description: "digest (default) or prefix, for leading hex digits",
+      }),
+    ),
     ...parameters,
   }),
   cli: { positional: ["algorithm"], rest: "input", short: { encoding: "e" } },
@@ -411,9 +428,7 @@ export const verifyCommand = defineTool({
     const hash = resolveAlgorithm(params.algorithm);
     const encoding = params.encoding ?? "hex";
     const texts = params.input.slice(0, -1);
-    const expected = (params.input.at(-1) ?? "").trim();
-    if (expected === "") throw new InvalidOptionError("expected", "", "must not be empty");
-    const expectedLength = assertExpected(expected, encoding).length;
+    const expected = expectedOf(params.input.at(-1) ?? "", params);
     const options = readParameters(hash, params);
     assertDrawnOptions(hash.info(), options);
     const [only, ...more] = texts;
@@ -424,24 +439,47 @@ export const verifyCommand = defineTool({
       encoding,
       ...options,
     } as HashOptions);
-    const digest = String(result.digest);
-    const match = digestMatches(result, expected);
-    if (!match) process.exitCode = 1;
-    const verdict: VerifyDetails = {
-      ...digestDetails(result, encoding),
-      expected,
-      expectedLength,
-      match,
-    };
-    const note = lengthNote(hash, options, [verdict]);
-    const text = match
-      ? `MATCH ${hash.name()} ${digest}`
-      : [`MISMATCH ${hash.name()}`, `expected ${shown(expected)}`, `actual   ${digest}`]
-          .concat(note === undefined ? [] : [note])
-          .join("\n  ");
+    const verdict = verdictOf(result, expected);
+    if (!verdict.match) process.exitCode = 1;
+    const note = verifyNote(hash, options, expected, [verdict]);
+    const lines = verdict.match
+      ? [`MATCH ${hash.name()} ${verdict.digest}`]
+      : [
+          `MISMATCH ${hash.name()}`,
+          `expected ${shown(expected.expected)}`,
+          `actual   ${verdict.digest}`,
+        ];
+    const text = lines.concat(note === undefined ? [] : [note]).join("\n  ");
     return { content: [{ type: "text", text }], details: verdict };
   },
 });
+
+/** The expected digest of a verify, as text, as bytes, and as a prefix when it is one. */
+interface Expected {
+  readonly expected: string;
+  readonly expectedLength: number;
+  readonly prefix?: DigestPrefix;
+}
+
+/**
+ * Reads the expected digest of a verify, or its leading digits with `--match prefix`.
+ *
+ * @param text - The last argument.
+ * @param params - The match and encoding flags.
+ * @returns {Expected} The digest and how to hold a hash against it.
+ */
+function expectedOf(
+  text: string,
+  params: Readonly<{ match?: string; encoding?: TextEncoding }>,
+): Expected {
+  const expected = text.trim();
+  if (expected === "") throw new InvalidOptionError("expected", "", "must not be empty");
+  if (!matchArgument(params.match, params.encoding)) {
+    return { expected, expectedLength: assertExpected(expected, params.encoding ?? "hex").length };
+  }
+  const prefix = digestPrefix(expected);
+  return { expected, expectedLength: prefix.bytes.length, prefix };
+}
 
 /**
  * Checks candidates against one digest in the lines `hashes_verify` gives, exit 1 if none match.
@@ -450,7 +488,7 @@ export const verifyCommand = defineTool({
  * @param texts - The inputs as given.
  * @param encoding - How to read them.
  * @param options - What to hash them with, the digest encoding among them.
- * @param expected - The expected digest.
+ * @param expected - The expected digest, and its prefix if it is one.
  * @returns {ToolResult<VerifyList>} The verdicts.
  */
 function verifyList(
@@ -458,26 +496,39 @@ function verifyList(
   texts: readonly string[],
   encoding: InputEncoding | undefined,
   options: Readonly<Record<string, ParameterValue>> & { readonly encoding: TextEncoding },
-  expected: string,
+  expected: Expected,
 ): ToolResult<VerifyList> {
-  const expectedLength = assertExpected(expected, options.encoding).length;
   const items = readInputs(texts, encoding).map((input) =>
     isBatchError(input)
       ? input
-      : settled((): VerifyDetails => {
-          const result = hash.hash(input, options as HashOptions);
-          return {
-            ...digestDetails(result, options.encoding),
-            expected,
-            expectedLength,
-            match: digestMatches(result, expected),
-          };
-        }),
+      : settled(() => verdictOf(hash.hash(input, options as HashOptions), expected)),
   );
-  const note = lengthNote(hash, options, items);
-  const { text, matches } = verifyListText(items, texts, hash.name(), expected, note);
+  const note = verifyNote(hash, options, expected, items);
+  const { text, matches } = verifyListText(items, texts, hash.name(), expected.expected, note);
   if (matches === 0) process.exitCode = 1;
-  return { content: [{ type: "text", text }], details: { expected, matches, items } };
+  return {
+    content: [{ type: "text", text }],
+    details: { expected: expected.expected, matches, items },
+  };
+}
+
+/**
+ * Says what a prefix covered, or names a length mismatch in the CLI's words.
+ *
+ * @param hash - The algorithm.
+ * @param options - The options it ran with.
+ * @param expected - The expected digest, and its prefix if it is one.
+ * @param items - Every verdict, or the refusal of its input.
+ * @returns {string | undefined} One line, or nothing when the lengths agree or an input matched.
+ */
+function verifyNote(
+  hash: Hash,
+  options: Readonly<Record<string, ParameterValue>>,
+  expected: Expected,
+  items: readonly (VerifyDetails | BatchError)[],
+): string | undefined {
+  if (expected.prefix === undefined) return lengthNote(hash, options, items);
+  return prefixText(hash.name(), expected.prefix, items);
 }
 
 /**
@@ -608,6 +659,11 @@ export const searchCommand = defineTool({
     encoding: Type.Optional(
       Type.Enum(TEXT_ENCODINGS, { description: "Encoding of the digest: hex, base64, base64url" }),
     ),
+    match: Type.Optional(
+      Type.Enum(DIGEST_MATCHES, {
+        description: "digest (default) or prefix, for leading hex digits",
+      }),
+    ),
     minWords: count("Fewest words in a combination (default 1)"),
     maxWords: count("Most words in a combination (default all)"),
     joiners: Type.Optional(
@@ -639,11 +695,14 @@ export const searchCommand = defineTool({
   cli: { command: "search", positional: ["digest"], rest: "words", short: { encoding: "e" } },
   execute: (params) => {
     const encoding = params.encoding ?? "hex";
+    const prefix = matchArgument(params.match, params.encoding);
+    const read = (text: string, name: string): SearchTarget =>
+      prefix ? digestPrefix(text, name) : assertExpected(text, encoding, name);
     const digests = params.digest.split(",").map((digest) => digest.trim());
     const targets =
       digests.length === 1
-        ? assertExpected(digests[0]!, encoding, "digest")
-        : digests.map((digest, index) => assertExpected(digest, encoding, `digest ${index + 1}`));
+        ? read(digests[0]!, "digest")
+        : digests.map((digest, index) => read(digest, `digest ${index + 1}`));
     const progress = new Progress();
     const options: SearchDigestOptions = {
       words: params.words.split(" ").filter((word) => word !== ""),

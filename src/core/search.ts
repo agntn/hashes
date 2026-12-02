@@ -12,7 +12,8 @@ import { parameterText, toBytes } from "./digest.ts";
 import { HashError, InvalidOptionError, quoted } from "./errors.ts";
 import { algorithms, create } from "./registry.ts";
 import { resolveAlgorithm } from "./resolve.ts";
-import { lengthChoices, squeezeChoice } from "./identify.ts";
+import { choiceSets, lengthChoices, squeezeChoice } from "./identify.ts";
+import { assertPrefix, prefixHex, prefixMatches, prefixOdds, type DigestPrefix } from "./verify.ts";
 import type { Hash } from "./hash.ts";
 import type { HashOptions } from "./types.ts";
 
@@ -77,7 +78,12 @@ export interface DigestRecipe {
   readonly rounds: number;
   /** What each round after the first hashed; absent at one round. */
   readonly chain?: SearchChain;
+  /** The whole digest in hex, set when the target was a prefix of it. */
+  readonly digest?: string;
 }
+
+/** What a search looks for: a whole digest, or the leading bits of one. */
+export type SearchTarget = Uint8Array | DigestPrefix;
 
 /** How a search ended. */
 export interface DigestSearch {
@@ -90,12 +96,16 @@ export interface DigestSearch {
   /** Whether the limit ended it before a match or the end of the scope. */
   readonly stopped: boolean;
   readonly scope: SearchScope;
+  /** Bits of the prefix it looked for, set when the target was one. */
+  readonly bits?: number;
 }
 
 /** One digest of a list and what explained it. */
 export interface DigestSearchItem {
-  /** The digest in lowercase hex. */
+  /** The digest in lowercase hex, or the hex digits of a prefix. */
   readonly digest: string;
+  /** Bits of the prefix, set when the target was one. */
+  readonly bits?: number;
   /** Set when a candidate gave this digest. */
   readonly recipe?: DigestRecipe;
   /** What the search covered for it: the algorithms of its length. */
@@ -237,19 +247,17 @@ function hashesPerText(scope: SearchScope): bigint {
 }
 
 /**
- * Counts the hashes a search holds over its lengths, refusing a total too large to be exact.
+ * Counts the hashes a search holds, refusing a total too large to be exact.
  *
- * @param scopes - What the search covers, per digest length.
+ * @param scope - What the search covers, each algorithm once.
  * @returns {number} Every hash it would compute without a match.
  */
-function searchSize(scopes: readonly SearchScope[]): number {
-  const [first] = scopes;
-  const perText = scopes.reduce((sum, scope) => sum + hashesPerText(scope), 0n);
-  const total = textCount(first!) * perText;
+function searchSize(scope: SearchScope): number {
+  const total = textCount(scope) * hashesPerText(scope);
   if (total > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new InvalidOptionError(
       "maxWords",
-      first!.maxWords,
+      scope.maxWords,
       `makes more than ${Number.MAX_SAFE_INTEGER} hashes, lower it to search the smaller combinations`,
     );
   }
@@ -371,6 +379,45 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /**
+ * Holds a digest against a target: the same bytes, or a start with the prefix's bits.
+ *
+ * @param digest - What a candidate hashed to.
+ * @param target - The digest or prefix looked for.
+ * @returns {boolean} Whether the digest explains it.
+ */
+function hitsTarget(digest: Uint8Array, target: SearchTarget): boolean {
+  return target instanceof Uint8Array ? sameBytes(digest, target) : prefixMatches(digest, target);
+}
+
+/** The digests a target lets in: exactly its length, or at least the bytes a prefix covers. */
+interface Fit {
+  readonly length: number;
+  readonly prefix: boolean;
+}
+
+/**
+ * Reads what lengths of digest a target lets in.
+ *
+ * @param target - The digest or prefix.
+ * @returns {Fit} Its length in bytes and whether longer digests fit too.
+ */
+function fitOf(target: SearchTarget): Fit {
+  return target instanceof Uint8Array
+    ? { length: target.length, prefix: false }
+    : { length: Math.ceil(target.bits / 8), prefix: true };
+}
+
+/**
+ * Names a fit, so targets that let in the same digests share a group.
+ *
+ * @param fit - The fit.
+ * @returns {string} `32` for a whole digest, `4+` for a prefix of 4 bytes.
+ */
+function fitKey(fit: Fit): string {
+  return fit.prefix ? `${fit.length}+` : `${fit.length}`;
+}
+
+/**
  * Reads a whole number option.
  *
  * @param name - The option, for the error.
@@ -475,28 +522,44 @@ function hashesTextOnly(
 }
 
 /**
- * Lists the readings of one digest that make `length` bytes: its default, and each set of option
+ * Lists the readings of one digest that a target lets in: its default, and each set of option
  * values that fits, the way `identifyDigest` reads CRC-32/BZIP2, XXH32, HAVAL and a squeezed SHAKE.
+ * A prefix takes every reading at least as long, and SHAKE squeezes only past its default.
  *
  * @param hash - The algorithm.
- * @param length - The target's length in bytes.
+ * @param fit - The lengths the target lets in.
  * @returns {Reading[]} The readings that fit.
  */
-function readingsOf(hash: Hash, length: number): Reading[] {
+function readingsOf(hash: Hash, fit: Fit): Reading[] {
   const info = hash.info();
   const name = hash.name();
-  const found: Reading[] =
-    info.digestLength === length
-      ? [{ hash, label: name, textOnly: hashesTextOnly(hash, undefined) }]
-      : [];
-  const choices = lengthChoices(name, info, length);
-  const squeezed = squeezeChoice(info, length);
+  const { length, prefix } = fit;
+  const own = info.digestLength ?? 0;
+  const found: Reading[] = (prefix ? own >= length : own === length)
+    ? [{ hash, label: name, textOnly: hashesTextOnly(hash, undefined) }]
+    : [];
+  const choices = prefix ? longerChoices(hash, length) : lengthChoices(name, info, length);
+  const squeezed = prefix && own >= length ? undefined : squeezeChoice(info, length);
   if (squeezed) choices.push(squeezed);
   for (const parameters of choices) {
     const label = `${name} ${parameterText(parameters)}`;
     found.push({ hash, parameters, label, textOnly: hashesTextOnly(hash, parameters) });
   }
   return found;
+}
+
+/**
+ * Lists the sets of option values that make a digest of at least `length` bytes.
+ *
+ * @param hash - The algorithm.
+ * @param length - Fewest bytes.
+ * @returns {Array<Record<string, number | string>>} Each fitting set, by option name.
+ */
+function longerChoices(hash: Hash, length: number): Array<Record<string, number | string>> {
+  return choiceSets(hash.info()).filter((set) => {
+    const options = { ...set, encoding: "binary" } as HashOptions;
+    return hash.hash(new Uint8Array(0), options).digestLength >= length;
+  });
 }
 
 /**
@@ -512,20 +575,20 @@ function byteSize(length: number): string {
 /**
  * Lists every registered fixed-length digest for each length, with the option values that fit.
  *
- * @param lengths - The distinct digest lengths, in bytes.
- * @param names - The digest each length is named by in an error.
- * @returns {Reading[][]} The readings of each length, in the order of `lengths`.
+ * @param fits - The distinct lengths the digests let in.
+ * @param names - The digest each fit is named by in an error.
+ * @returns {Reading[][]} The readings of each fit, in the order of `fits`.
  */
-function defaultReadings(lengths: readonly number[], names: readonly string[]): Reading[][] {
+function defaultReadings(fits: readonly Fit[], names: readonly string[]): Reading[][] {
   const fixed = algorithms()
     .map((name) => create(name))
     .filter((hash) => isFixed(hash));
-  return lengths.map((length, index) => {
-    const fitting = fixed.flatMap((hash) => readingsOf(hash, length));
+  return fits.map((fit, index) => {
+    const fitting = fixed.flatMap((hash) => readingsOf(hash, fit));
     if (fitting.length === 0) {
       throw new InvalidOptionError(
         names[index]!,
-        byteSize(length),
+        byteSize(fit.length),
         "no registered digest is that long",
       );
     }
@@ -537,44 +600,54 @@ function defaultReadings(lengths: readonly number[], names: readonly string[]): 
  * Reads the named algorithms per length; each must fit some length, and each length needs one.
  *
  * @param named - The algorithms as given.
- * @param lengths - The distinct digest lengths, in bytes.
- * @param names - The digest each length is named by in an error.
- * @returns {Reading[][]} The readings of each length, in the order of `lengths`.
+ * @param fits - The distinct lengths the digests let in.
+ * @param names - The digest each fit is named by in an error.
+ * @returns {Reading[][]} The readings of each fit, in the order of `fits`.
  */
 function namedReadings(
   named: readonly string[],
-  lengths: readonly number[],
+  fits: readonly Fit[],
   names: readonly string[],
 ): Reading[][] {
   const resolved = distinct("algorithms", named).map((name) => resolveAlgorithm(name));
   const unique = [...new Map(resolved.map((hash) => [hash.name(), hash])).values()];
-  const fits = unique.map((hash) => {
+  const perHash = unique.map((hash) => {
     if (!isFixed(hash)) {
       throw new InvalidOptionError("algorithms", hash.name(), "is no fixed-length digest");
     }
-    const perLength = lengths.map((length) => readingsOf(hash, length));
-    if (perLength.every((fitting) => fitting.length === 0)) {
-      const digest =
-        lengths.length === 1 ? `the digest is ${lengths[0]}` : "no digest of the list is that long";
+    const perFit = fits.map((fit) => readingsOf(hash, fit));
+    if (perFit.every((fitting) => fitting.length === 0)) {
       throw new InvalidOptionError(
         "algorithms",
         hash.name(),
-        `makes ${hash.info().digestLength} bytes and ${digest}`,
+        `makes ${hash.info().digestLength} bytes and ${fitText(fits)}`,
       );
     }
-    return perLength;
+    return perFit;
   });
-  return lengths.map((length, index) => {
-    const fitting = fits.flatMap((perLength) => perLength[index]!);
+  return fits.map((fit, index) => {
+    const fitting = perHash.flatMap((perFit) => perFit[index]!);
     if (fitting.length === 0) {
       throw new InvalidOptionError(
         names[index]!,
-        byteSize(length),
+        byteSize(fit.length),
         "none of the algorithms makes that many bytes",
       );
     }
     return fitting;
   });
+}
+
+/**
+ * Says what the digests of a search want, for an algorithm that fits none of them.
+ *
+ * @param fits - The lengths they let in.
+ * @returns {string} `the digest is 4`, `the prefix needs 33`, or the list's version.
+ */
+function fitText(fits: readonly Fit[]): string {
+  const [only] = fits;
+  if (fits.length > 1 || only === undefined) return "no digest of the list is that long";
+  return only.prefix ? `the prefix needs ${only.length}` : `the digest is ${only.length}`;
 }
 
 /**
@@ -621,16 +694,17 @@ interface Group {
 }
 
 /**
- * Checks the digests, refusing an empty one.
+ * Checks the digests, refusing an empty one and a prefix whose bits its bytes can't hold.
  *
- * @param targets - The digests.
+ * @param targets - The digests and prefixes.
  * @returns {string[]} The name each digest goes by in an error: `digest`, or `digest 2` in a list.
  */
-function digestNames(targets: readonly Uint8Array[]): string[] {
+function digestNames(targets: readonly SearchTarget[]): string[] {
   const names =
     targets.length === 1 ? ["digest"] : targets.map((_, index) => `digest ${index + 1}`);
   targets.forEach((target, index) => {
-    if (target.length === 0)
+    if (!(target instanceof Uint8Array)) assertPrefix(target, names[index]);
+    else if (target.length === 0)
       throw new InvalidOptionError(names[index]!, "(empty)", "needs at least one byte");
   });
   return names;
@@ -643,18 +717,20 @@ function digestNames(targets: readonly Uint8Array[]): string[] {
  * @param options - The caller's options.
  * @returns {Group[]} The groups, in the order their lengths first appear.
  */
-function searchGroups(targets: readonly Uint8Array[], options: SearchDigestOptions): Group[] {
+function searchGroups(targets: readonly SearchTarget[], options: SearchDigestOptions): Group[] {
   const names = digestNames(targets);
   const words = wordList(options.words);
   const maxWords = wholeNumber("maxWords", options.maxWords ?? words.length, 1, words.length);
   const minWords = wholeNumber("minWords", options.minWords ?? 1, 1, maxWords);
-  const lengths = [...new Set(targets.map((target) => target.length))];
-  const firsts = lengths.map((length) => targets.findIndex((target) => target.length === length));
-  const lengthNames = firsts.map((first) => names[first]!);
+  const keys = targets.map((target) => fitKey(fitOf(target)));
+  const distinctKeys = [...new Set(keys)];
+  const firsts = distinctKeys.map((key) => keys.indexOf(key));
+  const fits = firsts.map((first) => fitOf(targets[first]!));
+  const fitNames = firsts.map((first) => names[first]!);
   const readings =
     options.algorithms === undefined
-      ? defaultReadings(lengths, lengthNames)
-      : namedReadings(options.algorithms, lengths, lengthNames);
+      ? defaultReadings(fits, fitNames)
+      : namedReadings(options.algorithms, fits, fitNames);
   const cases = distinct("cases", options.cases ?? SEARCH_CASES, SEARCH_CASES);
   assertDistinctCased(words, cases);
   const shared = {
@@ -666,14 +742,14 @@ function searchGroups(targets: readonly Uint8Array[], options: SearchDigestOptio
     rounds: wholeNumber("rounds", options.rounds ?? 1, 1, Number.MAX_SAFE_INTEGER),
     chains: distinct("chains", options.chains ?? SEARCH_CHAINS, SEARCH_CHAINS),
   };
-  return lengths.map((length, index) => {
+  return distinctKeys.map((key, index) => {
     const fitting = readings[index]!;
     const scope: SearchScope = {
       ...shared,
       algorithms: fitting.map((reading) => reading.label),
       textOnly: fitting.filter((reading) => reading.textOnly).map((reading) => reading.label),
     };
-    const indices = targets.flatMap((target, at) => (target.length === length ? [at] : []));
+    const indices = keys.flatMap((each, at) => (each === key ? [at] : []));
     return { scope, readings: fitting, targets: indices };
   });
 }
@@ -740,10 +816,51 @@ interface SearchRun {
   readonly recipes: ReadonlyArray<DigestRecipe | undefined>;
 }
 
-/** One pass over the texts for every digest, each hash held against all targets of its length. */
+/** One algorithm of the search and the groups that try it. */
+interface Shared {
+  readonly reading: Reading;
+  readonly groups: readonly number[];
+}
+
+/**
+ * Lists every reading once, with the groups that try it: a prefix overlaps the other lengths.
+ *
+ * @param groups - The groups.
+ * @returns {Shared[]} The readings in the order they first appear.
+ */
+function sharedReadings(groups: readonly Group[]): Shared[] {
+  const byLabel = new Map<string, { reading: Reading; groups: number[] }>();
+  groups.forEach((group, index) => {
+    for (const reading of group.readings) {
+      const entry = byLabel.get(reading.label);
+      if (entry === undefined) byLabel.set(reading.label, { reading, groups: [index] });
+      else entry.groups.push(index);
+    }
+  });
+  return [...byLabel.values()];
+}
+
+/**
+ * Joins the groups' scopes into one with each algorithm once, for the total.
+ *
+ * @param groups - The groups.
+ * @param readings - Every algorithm once.
+ * @returns {SearchScope} The first group's scope over all the algorithms.
+ */
+function unionScope(groups: readonly Group[], readings: readonly Shared[]): SearchScope {
+  const all = readings.map((shared) => shared.reading);
+  return {
+    ...groups[0]!.scope,
+    algorithms: all.map((reading) => reading.label),
+    textOnly: all.filter((reading) => reading.textOnly).map((reading) => reading.label),
+  };
+}
+
+/** One pass over the texts for every digest, each hash held against all targets it could fit. */
 class Search {
-  readonly #targets: readonly Uint8Array[];
+  readonly #targets: readonly SearchTarget[];
   readonly #groups: readonly Group[];
+  readonly #readings: readonly Shared[];
   readonly #total: number;
   readonly #limit: number;
   readonly #byteLimit: number;
@@ -756,13 +873,14 @@ class Search {
   #bytes = 0;
 
   constructor(
-    targets: readonly Uint8Array[],
+    targets: readonly SearchTarget[],
     groups: readonly Group[],
     options: SearchDigestOptions,
   ) {
     this.#targets = targets;
     this.#groups = groups;
-    this.#total = searchSize(groups.map((group) => group.scope));
+    this.#readings = sharedReadings(groups);
+    this.#total = searchSize(unionScope(groups, this.#readings));
     this.#limit = options.limit ?? Infinity;
     this.#byteLimit = options.byteLimit ?? Infinity;
     this.#onProgress = options.onProgress;
@@ -779,8 +897,9 @@ class Search {
    */
   run(): SearchRun {
     for (const candidate of candidatesOf(this.#groups[0]!.scope)) {
-      for (let index = 0; index < this.#groups.length; index++) {
-        if (this.#group(candidate, index) === "limit") return this.#ended(true);
+      for (const shared of this.#readings) {
+        if (!this.#wanted(shared.groups)) continue;
+        if (this.#candidate(candidate, shared) === "limit") return this.#ended(true);
         if (this.#left === 0) return this.#ended(false);
       }
     }
@@ -798,18 +917,13 @@ class Search {
   }
 
   /**
-   * Hashes one text with every algorithm of one group, while the group has digests left.
+   * Tells whether any of the groups still has a digest without a recipe.
    *
-   * @param candidate - The text and its recipe.
-   * @param index - The group.
-   * @returns {"limit" | undefined} `limit` when the limit ended it.
+   * @param groups - The groups.
+   * @returns {boolean} Whether hashing for them can still explain something.
    */
-  #group(candidate: Candidate, index: number): "limit" | undefined {
-    for (const reading of this.#groups[index]!.readings) {
-      if (this.#pending[index] === 0) return undefined;
-      if (this.#candidate(candidate, index, reading) === "limit") return "limit";
-    }
-    return undefined;
+  #wanted(groups: readonly number[]): boolean {
+    return groups.some((index) => this.#pending[index]! > 0);
   }
 
   /**
@@ -827,31 +941,22 @@ class Search {
   }
 
   /**
-   * Tells whether a digest equals one of the group's digests still without a recipe.
+   * Gives a recipe to every digest of the groups that a digest explains, a prefix's with it.
    *
-   * @param index - The group.
-   * @param digest - What a candidate hashed to.
-   * @returns {boolean} Whether it explains one.
-   */
-  #hits(index: number, digest: Uint8Array): boolean {
-    return this.#groups[index]!.targets.some(
-      (at) => this.#recipes[at] === undefined && sameBytes(digest, this.#targets[at]!),
-    );
-  }
-
-  /**
-   * Gives a recipe to every digest of the group that it explains.
-   *
-   * @param index - The group.
+   * @param groups - The groups that try the algorithm.
    * @param digest - What the recipe hashes to.
-   * @param recipe - The recipe.
+   * @param recipe - The recipe, built only on a hit.
    */
-  #record(index: number, digest: Uint8Array, recipe: DigestRecipe): void {
-    for (const at of this.#groups[index]!.targets) {
-      if (this.#recipes[at] !== undefined || !sameBytes(digest, this.#targets[at]!)) continue;
-      this.#recipes[at] = recipe;
-      this.#pending[index]!--;
-      this.#left--;
+  #record(groups: readonly number[], digest: Uint8Array, recipe: () => DigestRecipe): void {
+    for (const index of groups) {
+      for (const at of this.#groups[index]!.targets) {
+        const target = this.#targets[at]!;
+        if (this.#recipes[at] !== undefined || !hitsTarget(digest, target)) continue;
+        this.#recipes[at] =
+          target instanceof Uint8Array ? recipe() : { ...recipe(), digest: digest.toHex() };
+        this.#pending[index]!--;
+        this.#left--;
+      }
     }
   }
 
@@ -859,20 +964,20 @@ class Search {
    * Hashes one text with one algorithm, then again round after round in each chain.
    *
    * @param candidate - The text and its recipe.
-   * @param index - The group.
-   * @param reading - The algorithm.
+   * @param shared - The algorithm and the groups that try it.
    * @returns {"limit" | undefined} `limit` when the limit ended it.
    */
-  #candidate(candidate: Candidate, index: number, reading: Reading): "limit" | undefined {
+  #candidate(candidate: Candidate, shared: Shared): "limit" | undefined {
+    const { reading, groups } = shared;
     const input = toBytes(candidate.input);
     if (!this.#next(input.length)) return "limit";
     const first = digestOf(reading, input);
-    if (this.#hits(index, first)) this.#record(index, first, recipeOf(candidate, reading, 1));
-    const { scope } = this.#groups[index]!;
+    this.#record(groups, first, () => recipeOf(candidate, reading, 1));
+    const { scope } = this.#groups[0]!;
     if (scope.rounds === 1) return undefined;
     for (const chain of chainsFor(scope, reading.textOnly)) {
-      if (this.#pending[index] === 0) return undefined;
-      if (this.#chain(candidate, index, reading, first, chain) === "limit") return "limit";
+      if (!this.#wanted(groups)) return undefined;
+      if (this.#chain(candidate, shared, first, chain) === "limit") return "limit";
     }
     return undefined;
   }
@@ -881,27 +986,25 @@ class Search {
    * Hashes a digest again round after round in one chain, while the group has digests left.
    *
    * @param candidate - The text and its recipe.
-   * @param index - The group.
-   * @param reading - The algorithm.
+   * @param shared - The algorithm and the groups that try it.
    * @param first - The first round's digest.
    * @param chain - What each next round hashes.
    * @returns {"limit" | undefined} `limit` when the limit ended it.
    */
   #chain(
     candidate: Candidate,
-    index: number,
-    reading: Reading,
+    shared: Shared,
     first: Uint8Array,
     chain: SearchChain,
   ): "limit" | undefined {
-    const { rounds } = this.#groups[index]!.scope;
+    const { reading, groups } = shared;
+    const { rounds } = this.#groups[0]!.scope;
     let digest = first;
-    for (let round = 2; round <= rounds && this.#pending[index]! > 0; round++) {
+    for (let round = 2; round <= rounds && this.#wanted(groups); round++) {
       if (!this.#next(chain === "bytes" ? digest.length : digest.length * 2)) return "limit";
       digest = nextRound(reading, digest, chain);
-      if (this.#hits(index, digest)) {
-        this.#record(index, digest, recipeOf(candidate, reading, round, chain));
-      }
+      const reached = round;
+      this.#record(groups, digest, () => recipeOf(candidate, reading, reached, chain));
     }
     return undefined;
   }
@@ -915,7 +1018,7 @@ class Search {
  * @returns {{ run: SearchRun; groups: Group[] }} How it ended, and the groups it ran.
  */
 function runSearch(
-  targets: readonly Uint8Array[],
+  targets: readonly SearchTarget[],
   options: SearchDigestOptions,
 ): { run: SearchRun; groups: Group[] } {
   if (options.limit !== undefined) wholeNumber("limit", options.limit, 1, Number.MAX_SAFE_INTEGER);
@@ -927,18 +1030,45 @@ function runSearch(
 }
 
 /**
- * Checks a list of digests: at least one, each a `Uint8Array`.
+ * Checks a list of digests: at least one, each a `Uint8Array` or a `DigestPrefix`.
  *
  * @param targets - The digests as given.
- * @returns {Uint8Array[]} The digests.
+ * @returns {SearchTarget[]} The digests.
  */
-function targetList(targets: readonly unknown[]): Uint8Array[] {
+function targetList(targets: readonly unknown[]): SearchTarget[] {
   if (targets.length === 0)
     throw new InvalidOptionError("digest", "(empty)", "needs at least one digest");
   return targets.map((target, index) => {
-    if (target instanceof Uint8Array) return target;
-    throw new InvalidOptionError(`digest ${index + 1}`, typeof target, "must be a Uint8Array");
+    if (isTarget(target)) return target;
+    throw new InvalidOptionError(
+      `digest ${index + 1}`,
+      typeof target,
+      "must be a Uint8Array or a { bytes, bits } prefix",
+    );
   });
+}
+
+/**
+ * Tells a digest or a prefix from anything else a caller without types might pass.
+ *
+ * @param target - The value.
+ * @returns {target is SearchTarget} Whether a search can look for it.
+ */
+function isTarget(target: unknown): target is SearchTarget {
+  if (target instanceof Uint8Array) return true;
+  if (typeof target !== "object" || target === null) return false;
+  const { bytes, bits } = target as Partial<DigestPrefix>;
+  return bytes instanceof Uint8Array && typeof bits === "number";
+}
+
+/**
+ * Writes a target the way an answer names it: a digest's hex, or a prefix's digits.
+ *
+ * @param target - The digest or prefix.
+ * @returns {string} Its hex.
+ */
+function targetHex(target: SearchTarget): string {
+  return target instanceof Uint8Array ? target.toHex() : prefixHex(target);
 }
 
 /**
@@ -950,27 +1080,36 @@ function targetList(targets: readonly unknown[]): Uint8Array[] {
  * @returns {DigestSearch} How many hashes the scope held and were tried, and the recipe on a match,
  * one item per digest for a list.
  */
-export function searchDigest(target: Uint8Array, options: SearchDigestOptions): DigestSearch;
+export function searchDigest(target: SearchTarget, options: SearchDigestOptions): DigestSearch;
 export function searchDigest(
-  targets: readonly Uint8Array[],
+  targets: readonly SearchTarget[],
   options: SearchDigestOptions,
 ): DigestSearchBatch;
 export function searchDigest(
-  target: Uint8Array | readonly Uint8Array[],
+  target: SearchTarget | readonly SearchTarget[],
   options: SearchDigestOptions,
 ): DigestSearch | DigestSearchBatch {
   if (!Array.isArray(target)) {
-    const { run, groups } = runSearch([target as Uint8Array], options);
+    if (!isTarget(target)) {
+      throw new InvalidOptionError(
+        "digest",
+        typeof target,
+        "must be a Uint8Array or a { bytes, bits } prefix",
+      );
+    }
+    const { run, groups } = runSearch([target], options);
     const [recipe] = run.recipes;
     const { total, tried, stopped } = run;
-    return { total, tried, ...(recipe && { recipe }), stopped, scope: groups[0]!.scope };
+    const bits = target instanceof Uint8Array ? {} : { bits: target.bits };
+    return { total, tried, ...(recipe && { recipe }), stopped, scope: groups[0]!.scope, ...bits };
   }
   const targets = targetList(target);
   const { run, groups } = runSearch(targets, options);
   const items = targets.map((digest, at) => {
     const recipe = run.recipes[at];
     const { scope } = groups.find((group) => group.targets.includes(at))!;
-    return { digest: digest.toHex(), ...(recipe && { recipe }), scope };
+    const bits = digest instanceof Uint8Array ? {} : { bits: digest.bits };
+    return { digest: targetHex(digest), ...bits, ...(recipe && { recipe }), scope };
   });
   return { total: run.total, tried: run.tried, stopped: run.stopped, items };
 }
@@ -1056,16 +1195,38 @@ export function searchText(found: DigestSearch | DigestSearchBatch): {
   if ("items" in found) return batchText(found);
   const hashes = hashCount(found.total);
   const count = `${found.tried} of ${hashes}`;
+  const prefix = found.bits === undefined ? "" : `, ${prefixNote(found.bits)}`;
   if (found.recipe !== undefined) {
     return {
-      heading: [`MATCH after ${count}`],
-      lines: [recipeLine(found.recipe), `input ${quoted(found.recipe.input)}`],
+      heading: [`MATCH after ${count}${prefix}`],
+      lines: matchLines(found.recipe),
     };
   }
   const verdict = found.stopped
     ? `STOPPED at the limit after ${count}, no match so far`
     : `NO MATCH in ${hashes}`;
-  return { heading: [verdict, scopeLine(found.scope)], lines: [] };
+  return { heading: [`${verdict}${prefix}`, scopeLine(found.scope)], lines: [] };
+}
+
+/**
+ * Says what a prefix covered and how often a wrong input passes it.
+ *
+ * @param bits - The bits it covered.
+ * @returns {string} `prefix of 8 bits, a wrong input passes 1 in 256`.
+ */
+export function prefixNote(bits: number): string {
+  return `prefix of ${bits} bits, a wrong input passes ${prefixOdds(bits)}`;
+}
+
+/**
+ * Lays out a match: the recipe, the text that was hashed and, for a prefix, the whole digest.
+ *
+ * @param recipe - The transform that matched.
+ * @returns {string[]} The lines.
+ */
+function matchLines(recipe: DigestRecipe): string[] {
+  const digest = recipe.digest === undefined ? [] : [`digest ${recipe.digest}`];
+  return [recipeLine(recipe), `input ${quoted(recipe.input)}`, ...digest];
 }
 
 /**
@@ -1089,10 +1250,11 @@ function batchText(found: DigestSearchBatch): { heading: string[]; lines: string
   const missing = found.items.filter((item) => item.recipe === undefined);
   const covered = [...new Set(missing.map((item) => scopeLine(item.scope)))];
   const none = found.stopped ? "no match so far" : "NO MATCH";
-  const lines = found.items.flatMap((item) =>
-    item.recipe === undefined
-      ? [`${item.digest} ${none}`]
-      : [`${item.digest} MATCH`, recipeLine(item.recipe), `input ${quoted(item.recipe.input)}`],
-  );
+  const lines = found.items.flatMap((item) => {
+    const prefix = item.bits === undefined ? "" : ` (${prefixNote(item.bits)})`;
+    return item.recipe === undefined
+      ? [`${item.digest} ${none}${prefix}`]
+      : [`${item.digest} MATCH${prefix}`, ...matchLines(item.recipe)];
+  });
   return { heading: [verdict, ...covered], lines };
 }

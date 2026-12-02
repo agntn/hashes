@@ -157,6 +157,7 @@ const probes: Record<keyof typeof TOOL_ARGUMENTS, readonly unknown[]> = {
   ],
   hashes_digest_search: [
     { digest: "00".repeat(32), words: ["a"], algorithms: ["sha256"] },
+    { digest: "abc", words: ["a"], match: "prefix" },
     { digest: "00".repeat(32), words: ["a", "b"], joiners: ["-"], cases: ["lower"], rounds: 2 },
     { digest: "00".repeat(32), words: [] },
     { digest: "00".repeat(32), words: ["a"], minWords: 0 },
@@ -173,6 +174,8 @@ const probes: Record<keyof typeof TOOL_ARGUMENTS, readonly unknown[]> = {
     { algorithm: "sha256", input: "x", expected: "" },
     { algorithm: "sha256", input: "x", expected: "a".repeat(1025) },
     { algorithm: "sha256", input: "x", expected: "ab", encoding: "base64" },
+    { algorithm: "sha256", input: "x", expected: "abc", match: "prefix" },
+    { algorithm: "sha256", input: "x", expected: "ab", match: "Prefix" },
     { algorithm: "sha256", input: "00", expected: "ab", inputEncoding: "hex" },
     { algorithm: "sha256", input: "00", expected: "ab", inputEncoding: "base64url" },
     {

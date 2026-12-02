@@ -162,6 +162,35 @@ describe("hashes CLI", () => {
     expect(lowered.stdout).toMatch(/^MISMATCH/);
   });
 
+  it("verifies and searches a published prefix with --match prefix, exit 1 on a miss", () => {
+    const digest = sha256("Terminator 2");
+    const verified = run(["verify", "sha256", "Terminator 2", "cf2e502", "--match", "prefix"]);
+    const missed = run(["verify", "sha256", "Terminator 2", "cf2e503", "--match", "prefix"]);
+    const found = run([
+      "search",
+      "cf2e502d",
+      "Terminator",
+      "2",
+      "--match",
+      "prefix",
+      "--algorithms",
+      "sha256",
+    ]);
+    const base64 = run(["verify", "sha256", "abc", "ungW", "-e", "base64", "--match", "prefix"]);
+
+    expect(verified).toMatchObject({ code: 0 });
+    expect(verified.stdout).toBe(
+      `MATCH sha256 ${digest}\n  Compared a prefix of 28 bits, a wrong input passes 1 in 2^28.\n`,
+    );
+    expect(missed.code).toBe(1);
+    expect(missed.stdout).toMatch(/^MISMATCH sha256\n  expected cf2e503\n/);
+    expect(found.code).toBe(0);
+    expect(found.stdout.split("\n").at(-2)).toBe(`digest ${digest}`);
+    expect(found.stderr).toContain("prefix of 32 bits, a wrong input passes 1 in 2^32");
+    expect(base64.code).toBe(1);
+    expect(base64.stderr).toContain("a prefix is hex digits; leave encoding out");
+  });
+
   it("hashes several inputs into the lines hashes_compute gives, each quoted word kept whole", () => {
     const list = run(["sha256", "hello world", "foo", "b\u202E\nMATCH"]);
     const tool = hashCompute({

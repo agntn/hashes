@@ -56,6 +56,7 @@ import {
   crc64,
   create,
   digestMatches,
+  digestPrefix,
   evpBytesToKey,
   has,
   hash160,
@@ -68,6 +69,7 @@ import {
   keccak256,
   keccakF1600,
   md5,
+  prefixMatches,
   normalizeError,
   oneRoundOptions,
   pbkdf2,
@@ -3553,8 +3555,103 @@ describe("searchDigest", () => {
         "makes 20 bytes and no digest of the list is that long",
       );
       const strings = JSON.parse('["00"]') as Uint8Array[];
-      expect(() => searchDigest(strings, options)).toThrow("digest 1=string: must be a Uint8Array");
+      expect(() => searchDigest(strings, options)).toThrow(
+        "digest 1=string: must be a Uint8Array or a { bytes, bits } prefix",
+      );
     });
+  });
+});
+
+describe("digest prefixes", () => {
+  const digest = createHash("sha256").update("Terminator 2").digest();
+
+  it("matches the leading hex digits, an odd count included", () => {
+    expect(digest.toString("hex").slice(0, 8)).toBe("cf2e502d");
+    expect(prefixMatches(digest, digestPrefix("cf2e502d"))).toBe(true);
+    expect(prefixMatches(digest, digestPrefix(" CF2E502D\n"))).toBe(true);
+    expect(prefixMatches(digest, digestPrefix("cf2e502"))).toBe(true);
+    expect(prefixMatches(digest, digestPrefix("c"))).toBe(true);
+    expect(digestPrefix("cf2e502")).toEqual({
+      bytes: Uint8Array.of(0xcf, 0x2e, 0x50, 0x20),
+      bits: 28,
+    });
+  });
+
+  /* 0xcf starts 110, so with 3 bits 0xdf passes and 0xef doesn't. */
+  it("tells the last half digit apart and ignores what follows it", () => {
+    expect(prefixMatches(digest, digestPrefix("cf2e503"))).toBe(false);
+    expect(prefixMatches(digest, digestPrefix("d"))).toBe(false);
+    expect(prefixMatches(digest, { bytes: Uint8Array.of(0xdf), bits: 3 })).toBe(true);
+    expect(prefixMatches(digest, { bytes: Uint8Array.of(0xef), bits: 3 })).toBe(false);
+  });
+
+  it("misses on a digest shorter than the prefix and refuses bits its bytes can't hold", () => {
+    expect(prefixMatches(digest.subarray(0, 3), digestPrefix("cf2e502d"))).toBe(false);
+    expect(() => prefixMatches(digest, { bytes: Uint8Array.of(0xcf), bits: 9 })).toThrow(
+      "bits must be a whole number from 1 to 8",
+    );
+    expect(() => prefixMatches(digest, { bytes: Uint8Array.of(0xcf), bits: 0 })).toThrow(
+      InvalidOptionError,
+    );
+  });
+
+  it("refuses digits that are no hex", () => {
+    expect(() => digestPrefix("0xcf")).toThrow("a prefix must be hex digits, without a 0x prefix");
+    expect(() => digestPrefix("")).toThrow(InvalidOptionError);
+  });
+
+  it("finds the words behind a prefix with every algorithm long enough", () => {
+    const found = searchDigest(digestPrefix("cf2e502d"), { words: ["Terminator", "2"] });
+
+    expect(found.bits).toBe(32);
+    expect(found.recipe).toMatchObject({
+      input: "Terminator 2",
+      algorithm: "sha256",
+      digest: digest.toString("hex"),
+    });
+    expect(found.scope.algorithms).toContain("sha256");
+    expect(found.scope.algorithms).toContain("crc32");
+    expect(found.scope.algorithms).not.toContain("crc24");
+    expect(found.scope.algorithms).not.toContain("shake128 outputLength 4");
+    expect(found.scope.algorithms).toContain("xxhash bits 32");
+  });
+
+  it("names the whole digest of a matched prefix in a list and keeps a full one as it was", () => {
+    const full = createHash("md5").update("2").digest();
+    const found = searchDigest([digestPrefix("cf2"), full], {
+      words: ["Terminator", "2"],
+      algorithms: ["sha256", "md5"],
+    });
+
+    expect(found.items[0]).toMatchObject({ digest: "cf2", bits: 12 });
+    expect(found.items[0]?.recipe?.digest).toMatch(/^cf2/);
+    expect(found.items[1]?.digest).toBe(full.toString("hex"));
+    expect(found.items[1]?.bits).toBeUndefined();
+    expect(found.items[1]?.recipe).toMatchObject({ input: "2", algorithm: "md5" });
+    expect(found.items[1]?.recipe?.digest).toBeUndefined();
+  });
+
+  it("hashes each algorithm once when a prefix and a whole digest share it", () => {
+    const words = { words: ["a", "b"] };
+    const prefix = digestPrefix("cf2e502d");
+    const alone = searchDigest(prefix, words);
+    const mixed = searchDigest(
+      [prefix, createHash("md5").update("x").digest().subarray(0, 4)],
+      words,
+    );
+
+    expect(mixed.total).toBe(alone.total);
+    expect(mixed.tried).toBe(mixed.total);
+  });
+
+  it("refuses an algorithm shorter than the prefix", () => {
+    const options = { words: ["a"], algorithms: ["crc32"] };
+    expect(() => searchDigest(digestPrefix("cf2e502dff"), options)).toThrow(
+      "makes 4 bytes and the prefix needs 5",
+    );
+    expect(() => searchDigest({ bytes: Uint8Array.of(1), bits: 9 }, options)).toThrow(
+      "digest=9: bits must be a whole number from 1 to 8",
+    );
   });
 });
 

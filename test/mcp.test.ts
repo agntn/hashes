@@ -1431,6 +1431,111 @@ describe("hashes MCP server", () => {
     );
   });
 
+  it("verifies the leading digits a puzzle publishes and says how many bits they covered", async () => {
+    const digest = sha256Hex("Terminator 2");
+    const list = await call("hashes_verify", {
+      algorithm: "sha256",
+      input: ["Terminator 2", "Terminator2"],
+      expected: "CF2E502D",
+      match: "prefix",
+    });
+    const odd = await call("hashes_verify", {
+      algorithm: "sha256",
+      input: "Terminator 2",
+      expected: "cf",
+      match: "prefix",
+    });
+    const missed = await call("hashes_verify", {
+      algorithm: "sha256",
+      input: "Terminator 2",
+      expected: "cf2e503",
+      match: "prefix",
+    });
+
+    expect(list.isError).toBe(false);
+    expect(list.text.split("\n").slice(0, 4)).toEqual([
+      "MATCH: 1 of 2 inputs gives the expected sha256 digest",
+      "expected CF2E502D",
+      "Compared a prefix of 32 bits, a wrong input passes 1 in 2^32.",
+      `match     ${digest}  "Terminator 2"`,
+    ]);
+    expect(odd.text).toBe(
+      [
+        "MATCH: sha256 digest starts with the expected prefix",
+        digest,
+        "Compared a prefix of 8 bits, a wrong input passes 1 in 256.",
+      ].join("\n"),
+    );
+    expect(missed.text.split("\n")[0]).toBe("MISMATCH: sha256 digest starts otherwise");
+    expect(missed.text).toContain("prefix of 28 bits");
+  });
+
+  it("keeps whole digests the default and refuses a prefix it cannot read", async () => {
+    const whole = await call("hashes_verify", {
+      algorithm: "sha256",
+      input: "Terminator 2",
+      expected: "cf2e502d",
+    });
+    const short = hashVerify({
+      algorithm: "crc32",
+      input: "Terminator 2",
+      expected: "cf2e502dff",
+      match: "prefix",
+    });
+    const unchecked = (args: Readonly<Record<string, unknown>>) => () =>
+      hashVerify({ algorithm: "sha256", input: "x", expected: "cf", ...args } as Parameters<
+        typeof hashVerify
+      >[0]);
+
+    expect(whole.text).toContain("The lengths differ: expected is 4 bytes, sha256 gave 32.");
+    expect(short.details).toMatchObject({ match: false, bits: 40, digestLength: 4 });
+    expect(short.content[0]?.text).toContain(
+      "The 40-bit prefix needs 5 bytes, crc32 gave 4: pick an algorithm at least that long.",
+    );
+    expect(unchecked({ match: "prefix", encoding: "base64" })).toThrow(
+      "a prefix is hex digits; leave encoding out",
+    );
+    expect(unchecked({ match: "prefix", expected: "0xcf" })).toThrow("without a 0x prefix");
+    expect(unchecked({ match: "Prefix" })).toThrow("use one of digest, prefix");
+    const none = hashVerify({
+      algorithm: "ntlm",
+      input: ["ff"],
+      inputEncoding: "hex",
+      expected: "cf",
+      match: "prefix",
+    });
+    expect(none.content[0]?.text).not.toContain("Compared");
+  });
+
+  it("searches for the words behind a published prefix", async () => {
+    const answer = await call("hashes_digest_search", {
+      digest: "cf2e502d",
+      match: "prefix",
+      words: ["Terminator", "2"],
+      algorithms: ["sha256"],
+    });
+    const list = await call("hashes_digest_search", {
+      digest: ["cf2e502d", "ffff"],
+      match: "prefix",
+      words: ["Terminator", "2"],
+      algorithms: ["sha256"],
+      cases: ["as-is"],
+      joiners: [" "],
+    });
+
+    expect(answer.text).toBe(
+      [
+        "MATCH after 6 of 28 hashes, prefix of 32 bits, a wrong input passes 1 in 2^32",
+        'sha256 of the words "Terminator", "2" joined by " ", case as-is',
+        'input "Terminator 2"',
+        `digest ${sha256Hex("Terminator 2")}`,
+      ].join("\n"),
+    );
+    expect(list.text.split("\n").at(-1)).toBe(
+      "ffff NO MATCH (prefix of 16 bits, a wrong input passes 1 in 65536)",
+    );
+  });
+
   it("lists what a hash may come from by its length, computable ones first", async () => {
     const answer = await call("hashes_digest_identify", {
       digest: createHash("md5").update("hello").digest("base64"),

@@ -87,7 +87,7 @@ export { XXHASH_BITS, xxhash, type XxhashBits } from "./xxhash.ts";
 export { algorithms, create, has, register } from "./registry.ts";
 export { normalizeAlgorithmName, resolveAlgorithm } from "./resolve.ts";
 export { builtinAlgorithms, hashCategories, type BuiltinAlgorithm } from "./algorithms.ts";
-export { digestMatches } from "./verify.ts";
+export { digestMatches, digestPrefix, prefixMatches, type DigestPrefix } from "./verify.ts";
 export {
   checkedParameters,
   oneRoundOptions,
@@ -119,4 +119,5 @@ export {
   type SearchChain,
   type SearchDigestOptions,
   type SearchScope,
+  type SearchTarget,
 } from "./search.ts";

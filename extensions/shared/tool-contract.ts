@@ -101,6 +101,8 @@ export const MAX_SEARCH_HASHES = 1_000_000;
 export const MAX_SEARCH_BYTES = 64_000_000;
 
 export const TEXT_ENCODINGS = ["hex", "base64", "base64url"] as const;
+/** How verify and search hold a digest against the expected one: all of it, or its first digits. */
+export const DIGEST_MATCHES = ["digest", "prefix"] as const;
 export const INPUT_ENCODINGS = ["utf8", "hex", "base64"] as const;
 export const HASH_CATEGORIES = [
   "cryptographic",
@@ -124,13 +126,13 @@ export const TOOL_DESCRIPTIONS = {
   hashes_hmac_compute:
     "Compute an HMAC of text or bytes with a key, using an algorithm that has an HMAC mode. A list of inputs gets one HMAC each under the same key.",
   hashes_verify:
-    "Hash text or bytes and compare the digest with an expected one in constant time. Answers MATCH or MISMATCH with both digests, and a MISMATCH of lengths names the parameters that give the expected one. scrypt, pbkdf2, argon2 and bcrypt need the salt the expected digest was made with. Pass a list of candidate inputs to learn which of them gives the expected digest.",
+    "Hash text or bytes and compare the digest with an expected one in constant time. Answers MATCH or MISMATCH with both digests, and a MISMATCH of lengths names the parameters that give the expected one. scrypt, pbkdf2, argon2 and bcrypt need the salt the expected digest was made with. Pass a list of candidate inputs to learn which of them gives the expected digest. With match prefix, expected is the leading hex digits a puzzle publishes and the answer says how many bits they covered.",
   hashes_digest_extend:
     "Forge a digest by length extension: from H(secret || message) and the secret's length, the digest of secret || message || padding || suffix, without the secret. The answer is the message to send in hex, the padding inside it and the new digest, once per secret length tried.",
   hashes_digest_identify:
     "Guess which algorithms a hash may come from by its shape: a prefix such as $2b$, $argon2id$ or $6$, or the byte length of its hex or base64. Each candidate says whether this package computes it; for a format it computes, the salt, costs and digest read out of the string are in the answer, ready for hashes_verify. A guess, not proof. Pass a list to identify several hashes in one call.",
   hashes_digest_search:
-    "Find the transform behind a digest from candidate words: subsets of them in every order, joined, cased, hashed with each algorithm of the digest's length and hashed again up to rounds times. Answers MATCH with the recipe and the text that was hashed, NO MATCH with what the search covered, or STOPPED at the hash limit. A list of digests answers with one block per digest.",
+    "Find the transform behind a digest from candidate words: subsets of them in every order, joined, cased, hashed with each algorithm of the digest's length and hashed again up to rounds times. Answers MATCH with the recipe and the text that was hashed, NO MATCH with what the search covered, or STOPPED at the hash limit. A list of digests answers with one block per digest. With match prefix, each digest is leading hex digits and a match names the whole digest.",
   hashes_algorithms:
     "List the registered algorithms with family, category, digest size and HMAC support, or describe one algorithm with its options.",
 } as const;
@@ -168,6 +170,10 @@ function parameterDescriptions() {
     expected:
       "Expected digest. Hex ignores case and takes no 0x prefix, base64 and base64url keep case",
     expectedEncoding: "Encoding of the expected digest (default hex)",
+    verifyMatch:
+      "digest (default) compares the whole digest. prefix takes expected as its leading hex digits, an odd count too, with encoding left out",
+    searchMatch:
+      "digest (default) wants the whole digest. prefix takes each digest as leading hex digits, with encoding left out, and tries every algorithm at least that long",
     verifySalt:
       "KDFs only (scrypt, pbkdf2, argon2id, argon2i, argon2d, bcrypt, hkdf, evp-bytestokey): the salt in hex the expected digest was made with, required for scrypt, pbkdf2, argon2 and bcrypt",
     parameters:
