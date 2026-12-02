@@ -106,6 +106,17 @@ const SHAPES: Readonly<Record<string, Shape>> = {
   hashes_verify: "verify",
 };
 
+/**
+ * Whether a call can give a row at all; a file's path names no bytes, so it needs no table.
+ *
+ * @param name - The tool.
+ * @param args - Its arguments.
+ * @returns {boolean} Whether to check for the table before it runs.
+ */
+function keepsRows(name: string, args: Readonly<Record<string, unknown>>): boolean {
+  return Object.hasOwn(SHAPES, name) && args["file"] !== true;
+}
+
 /** One tool call, as the wrapper saw it. */
 interface Call {
   readonly name: string;
@@ -435,7 +446,7 @@ export function recordHashes<const T extends readonly ToolDefinition[]>(
   const wrapped = list.map((tool): ToolDefinition => ({
     ...tool,
     execute: async (input, context) => {
-      const records = Object.hasOwn(SHAPES, tool.name) && recordingReady(source);
+      const records = keepsRows(tool.name, input) && recordingReady(source);
       const result = await unrecorded(() => tool.execute(input, context));
       if (records) await record({ name: tool.name, args: input, source }, result);
       return result;

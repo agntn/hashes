@@ -1,9 +1,9 @@
 import { createHash, createHmac } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyMigrations, open } from "@agntn/databases";
@@ -391,6 +391,37 @@ describe("hashes table", () => {
     expect(await rows()).toMatchObject([{ digest: abc, input: "abc", sources: '["api"]' }]);
   });
 
+  it("keeps no more than the queue holds while a loop never yields", async () => {
+    const { create: fresh, recorded } = await library();
+    const big = new Uint8Array(500_000);
+    for (let at = 0; at < 40; at++) {
+      big[0] = at;
+      fresh("md5").hash(big);
+    }
+    fresh("md5").hash("full");
+    await recorded();
+    fresh("md5").hash("after");
+    await recorded();
+
+    const { rows: kept } = await read(tableFile(), {
+      sql: "SELECT count(*), sum(input = 'full'), sum(input = 'after') FROM hashes",
+    });
+    expect(kept).toEqual([[17, 0, 1]]);
+  });
+
+  it("leaves a call out whose Argon2 secret is too long to keep", async () => {
+    const { create: fresh, recorded } = await library();
+    const argon2: Argon2Options = { memory: 8, iterations: 1, parallelism: 1 };
+    const tooLong: Argon2Options = { ...argon2, secret: new Uint8Array(500_001) };
+    const longest: Argon2Options = { ...argon2, secret: new Uint8Array(500_000) };
+    fresh("argon2id").hash("pw", tooLong);
+    fresh("argon2id").hash("pw", longest);
+    await recorded();
+
+    const { rows: kept } = await read(tableFile(), { sql: "SELECT length(secret) FROM hashes" });
+    expect(kept).toEqual([[1_000_000]]);
+  });
+
   it("refuses to hash without @agntn/databases, unless the switch is off", async () => {
     const consumer = await mkdtemp(join(tmpdir(), "hashes-peer-"));
     try {
@@ -419,6 +450,17 @@ describe("hashes table", () => {
       );
       expect(await hash({ ...on, HASHES_RECORD_API: "0" })).toBe(abc);
       expect(await hash({ ...on, HASHES_RECORD: "0" })).toBe(abc);
+
+      const modules = fileURLToPath(new URL("../node_modules/", import.meta.url));
+      for (const name of ["@agntn/tools", "@modelcontextprotocol/server"]) {
+        await mkdir(join(consumer, "node_modules", dirname(name)), { recursive: true });
+        await symlink(join(modules, name), join(consumer, "node_modules", name), "dir");
+      }
+      await writeFile(join(consumer, "abc.txt"), "abc");
+      const cli = join(packaged, "dist", "cli.mjs");
+      const file = [cli, "hash", "sha256", "--file", join(consumer, "abc.txt")];
+      const env = { ...process.env, ...on };
+      expect((await run(process.execPath, file, { env })).stdout).toContain(abc);
     } finally {
       await rm(consumer, { recursive: true, force: true });
     }

@@ -35,17 +35,23 @@ interface Keeper {
 /** The peer that writes the table. */
 const DATABASES = "@agntn/databases";
 
-/** Longest input or key a row keeps, in characters, the cap a tool call has. */
+/** Longest input, key or secret a row keeps, in characters, the cap a tool call has. */
 const MAX_RECORDED_LENGTH = 1_000_000;
 
 /** Most digests waiting for a write; a loop that never yields drops the rest, not the process. */
 const MAX_QUEUED = 100_000;
+
+/** Most characters of input, key and secret held for writing at once, the write in flight included. */
+const MAX_RETAINED = 16_000_000;
 
 /** Depth of `unrecorded` calls; the library's own hashing for search or identify stays out. */
 let quiet = 0;
 /** Whether the peer resolves: `none` where Node can't tell, as in a browser. */
 let peer: "found" | "missing" | "none" | undefined;
 let pending: LibraryDigest[] = [];
+/** Characters `pending` holds, and the write in flight. */
+let pendingLength = 0;
+let writingLength = 0;
 let keeper: Promise<Keeper | undefined> | undefined;
 /** The write in flight. Digests queued meanwhile go in the next one, so a slow disk never piles up writes. */
 let writing: Promise<void> | undefined;
@@ -152,14 +158,43 @@ function textOf(value: HashInput): [string, TextEncoding] {
 }
 
 /**
- * Whether an input or a key fits a row.
+ * Characters a value takes in a row: text as it is, bytes as hex.
  *
- * @param value - Text, or bytes.
- * @returns {boolean} Whether its text is within `MAX_RECORDED_LENGTH`.
+ * @param value - Text, bytes, or anything else, which takes none.
+ * @returns {number} Its length.
  */
-function fits(value: HashInput | undefined): boolean {
-  if (value === undefined) return true;
-  return (typeof value === "string" ? value.length : value.length * 2) <= MAX_RECORDED_LENGTH;
+function textLength(value: unknown): number {
+  if (typeof value === "string") return value.length;
+  return value instanceof Uint8Array ? value.length * 2 : 0;
+}
+
+/**
+ * Characters a call's row holds, or nothing when its input, key or secret is too long to keep.
+ *
+ * @param input - What was hashed.
+ * @param options - The caller's options.
+ * @returns {number | undefined} The total.
+ */
+function rowLength(
+  input: HashInput,
+  options: Readonly<HashOptions> | undefined,
+): number | undefined {
+  const secret = options !== undefined && "secret" in options ? options.secret : undefined;
+  const lengths = [input, options?.key, secret].map((value) => textLength(value));
+  return lengths.some((length) => length > MAX_RECORDED_LENGTH)
+    ? undefined
+    : lengths.reduce((sum, length) => sum + length, 0);
+}
+
+/**
+ * Whether a row of this size fits the queue now.
+ *
+ * @param length - Its characters, none when it can't be kept.
+ * @returns {length is number} Whether to queue it.
+ */
+function roomFor(length: number | undefined): length is number {
+  if (length === undefined || pending.length >= MAX_QUEUED) return false;
+  return pendingLength + writingLength + length <= MAX_RETAINED;
 }
 
 /**
@@ -243,11 +278,16 @@ async function drain(): Promise<void> {
   try {
     while (pending.length > 0) {
       const digests = pending;
+      writingLength = pendingLength;
       pending = [];
+      pendingLength = 0;
       await (await loadKeeper())?.keepDigests(digests);
     }
+  } catch {
+    /* A writer that throws loses these rows, never the digests. */
   } finally {
     writing = undefined;
+    writingLength = 0;
   }
 }
 
@@ -266,8 +306,10 @@ export function recordHash(
 ): HashResult {
   if (quiet > 0 || !recordingReady("api")) return compute();
   const result = compute();
-  if (pending.length < MAX_QUEUED && fits(input) && fits(options?.key)) {
+  const length = rowLength(input, options);
+  if (roomFor(length)) {
     pending.push(copyOf(input, options, result));
+    pendingLength += length;
     writing ??= drain();
   }
   return result;
