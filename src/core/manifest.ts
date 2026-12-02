@@ -2,6 +2,7 @@
 import { HashError, InvalidOptionError } from "./errors.ts";
 import type { Hash } from "./hash.ts";
 import { Kdf } from "./kdf.ts";
+import { unrecorded } from "./recording.ts";
 import { resolveAlgorithm } from "./resolve.ts";
 
 /** One file of a manifest. */
@@ -182,7 +183,7 @@ function assertDigestLength(
 ): number {
   const length = Object.hasOwn(lengths, entry.algorithm)
     ? lengths[entry.algorithm]!
-    : manifestAlgorithm(entry.algorithm).hash(new Uint8Array()).digestLength * 2;
+    : unrecorded(() => manifestAlgorithm(entry.algorithm).hash(new Uint8Array())).digestLength * 2;
   if (entry.digest.length !== length) {
     throw lineError(
       entry.line,

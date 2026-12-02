@@ -10,6 +10,7 @@ import {
 } from "../../extensions/shared/tool-contract.ts";
 import { parameterText, toBytes } from "./digest.ts";
 import { HashError, InvalidOptionError, quoted } from "./errors.ts";
+import { unrecorded } from "./recording.ts";
 import { algorithms, create } from "./registry.ts";
 import { resolveAlgorithm } from "./resolve.ts";
 import { choiceSets, lengthChoices, squeezeChoice } from "./identify.ts";
@@ -1097,14 +1098,14 @@ export function searchDigest(
         "must be a Uint8Array or a { bytes, bits } prefix",
       );
     }
-    const { run, groups } = runSearch([target], options);
+    const { run, groups } = unrecorded(() => runSearch([target], options));
     const [recipe] = run.recipes;
     const { total, tried, stopped } = run;
     const bits = target instanceof Uint8Array ? {} : { bits: target.bits };
     return { total, tried, ...(recipe && { recipe }), stopped, scope: groups[0]!.scope, ...bits };
   }
   const targets = targetList(target);
-  const { run, groups } = runSearch(targets, options);
+  const { run, groups } = unrecorded(() => runSearch(targets, options));
   const items = targets.map((digest, at) => {
     const recipe = run.recipes[at];
     const { scope } = groups.find((group) => group.targets.includes(at))!;

@@ -1,6 +1,7 @@
 /** The hash tools, declared once for MCP, Pi, OMP and the AI SDK. Executors load on first call. */
 
 import { defineTool, type ToolDefinition } from "@agntn/tools";
+import { unrecorded } from "./core/recording.ts";
 import {
   BUILTIN_FAMILIES,
   HASH_CATEGORIES,
@@ -29,6 +30,8 @@ function loadOperations(): Promise<typeof import("./tool-operations.ts")> {
   return operations;
 }
 
+/* The surface that serves a tool records its digests, so the library's own rows stay out. */
+
 /** Not idempotent: a KDF without a salt draws a new one each call. */
 export const computeTool = defineTool({
   name: "hashes_compute",
@@ -43,7 +46,10 @@ export const computeTool = defineTool({
   idempotent: false,
   input: hashComputeSchema,
   cli: { command: "hash" },
-  execute: async (params) => (await loadOperations()).hashCompute(params),
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashCompute(params));
+  },
 });
 
 export const hmacComputeTool = defineTool({
@@ -55,7 +61,10 @@ export const hmacComputeTool = defineTool({
   effect: "read",
   input: hashHmacSchema,
   cli: { command: "hmac" },
-  execute: async (params) => (await loadOperations()).hashHmac(params),
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashHmac(params));
+  },
 });
 
 export const verifyTool = defineTool({
@@ -66,7 +75,10 @@ export const verifyTool = defineTool({
   guidelines: ["Pass the encoding the expected digest is written in (default hex)."],
   effect: "read",
   input: hashVerifySchema,
-  execute: async (params) => (await loadOperations()).hashVerify(params),
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashVerify(params));
+  },
 });
 
 export const digestExtendTool = defineTool({
@@ -85,7 +97,10 @@ export const digestExtendTool = defineTool({
     description: "Length extension: from H(secret || message), the digest of a longer message",
     positional: ["algorithm", "digest"],
   },
-  execute: async (params) => (await loadOperations()).hashDigestExtend(params),
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashDigestExtend(params));
+  },
 });
 
 export const digestIdentifyTool = defineTool({
@@ -99,7 +114,10 @@ export const digestIdentifyTool = defineTool({
   effect: "read",
   input: hashDigestIdentifySchema,
   cli: { command: "identify" },
-  execute: async (params) => (await loadOperations()).hashDigestIdentify(params),
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashDigestIdentify(params));
+  },
 });
 
 export const digestSearchTool = defineTool({
@@ -115,7 +133,10 @@ export const digestSearchTool = defineTool({
   effect: "read",
   input: hashDigestSearchSchema,
   cli: { command: "search" },
-  execute: async (params) => (await loadOperations()).hashDigestSearch(params),
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashDigestSearch(params));
+  },
 });
 
 export const algorithmsTool = defineTool({
@@ -135,7 +156,10 @@ export const algorithmsTool = defineTool({
     positional: ["algorithm"],
     short: { family: "f", category: "c" },
   },
-  execute: async (params) => (await loadOperations()).hashAlgorithms(params),
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashAlgorithms(params));
+  },
 });
 
 /** The hash tools in listing order, each keeping its literal name for `toAiTools`. */

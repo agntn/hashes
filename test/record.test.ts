@@ -1,7 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { applyMigrations, open } from "@agntn/databases";
 import { read } from "@agntn/databases/sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { builtinAlgorithms, create } from "../src/index.ts";
+import { builtinAlgorithms, create, type Argon2Options, type ScryptOptions } from "../src/index.ts";
 import { OPTION_COLUMNS } from "../src/record.ts";
 import { loadPiExtension } from "./fixtures/pi-host.ts";
 
@@ -34,6 +34,18 @@ async function rows(where = ""): Promise<Record<string, unknown>[]> {
     Object.fromEntries(columns.map((column, at) => [column.name, row[at]])),
   );
 }
+
+/* The library from a fresh module graph, and the wait for the rows it queued. */
+const library = async (): Promise<{
+  create: typeof create;
+  identifyDigest: typeof import("../src/index.ts").identifyDigest;
+  searchDigest: typeof import("../src/index.ts").searchDigest;
+  recorded: typeof import("../src/core/recording.ts").recorded;
+}> => {
+  const { create: fresh, identifyDigest, searchDigest } = await import("../src/index.ts");
+  const { recorded } = await import("../src/core/recording.ts");
+  return { create: fresh, identifyDigest, searchDigest, recorded };
+};
 
 /* A fresh copy of the module, so each test opens its own file. */
 const tools = async (
@@ -278,6 +290,151 @@ describe("hashes table", () => {
 
     expect(JSON.stringify(result.content)).toContain(sha256("lost"));
     expect(await rows()).toMatchObject([{ input: "abc" }]);
+  });
+
+  it("records what the library's own hash() gives, bytes as hex and the HMAC key beside it", async () => {
+    const { create: fresh, recorded } = await library();
+    const algorithm = fresh("sha256");
+    expect(algorithm.hash("abc").digest).toBe(abc);
+    algorithm.hash("message", { key: "secret" });
+    algorithm.hash(["hello", "world"]);
+    fresh("sha1").hash(Uint8Array.of(1, 2, 3));
+    await recorded();
+
+    expect(await rows()).toMatchObject([
+      { digest: abc, sources: '["api"]', operation: "hash", input: "abc", key: null },
+      { operation: "hmac", input: "message", key: "secret", key_encoding: "utf8" },
+      { digest: sha256("hello"), input: "hello" },
+      { digest: sha256("world"), input: "world" },
+      { algorithm: "sha1", input: "010203", input_encoding: "hex" },
+    ]);
+  });
+
+  it("keeps a buffer's bytes as they were hashed, not as the caller refills it", async () => {
+    const { create: fresh, recorded } = await library();
+    const buffer = Uint8Array.of(1, 2, 3);
+    fresh("md5").hash(buffer);
+    buffer.fill(9);
+    await recorded();
+
+    expect(await rows()).toMatchObject([{ input: "010203" }]);
+  });
+
+  it("keeps the salt a library KDF drew, and the Argon2 secret", async () => {
+    const { create: fresh, recorded } = await library();
+    const scrypt: ScryptOptions = { N: 16, r: 1, p: 1, keyLength: 16 };
+    const argon2: Argon2Options = { memory: 8, iterations: 1, parallelism: 1, secret: "C0FFEE" };
+    const { options } = fresh("scrypt").hash("pw", scrypt);
+    fresh("argon2id").hash("pw", argon2);
+    await recorded();
+
+    const { rows: kept } = await read(tableFile(), {
+      sql: "SELECT algorithm, salt, n, secret FROM hashes ORDER BY id",
+    });
+    expect(kept[0]).toEqual(["scrypt", options["salt"], 16, null]);
+    expect(kept[1]?.[3]).toBe("c0ffee");
+  });
+
+  it("leaves the hashing behind identify and search out of the table", async () => {
+    const { create: fresh, identifyDigest, searchDigest, recorded } = await library();
+    identifyDigest(abc);
+    searchDigest(Uint8Array.fromHex(abc), { words: ["xyz", "abc"], algorithms: ["sha256"] });
+    fresh("md5").hash("abc");
+    await recorded();
+
+    expect(await rows()).toMatchObject([{ algorithm: "md5", input: "abc" }]);
+  });
+
+  it("gives a tool call one row, not one more for the library under it", async () => {
+    const [compute] = await tools("pi");
+    await compute.execute({ algorithm: "sha256", input: "abc" }, {});
+    await (await library()).recorded();
+
+    expect(await rows()).toMatchObject([{ digest: abc, sources: '["pi"]' }]);
+  });
+
+  it("turns one surface off with its own switch and leaves the rest on", async () => {
+    vi.stubEnv("HASHES_RECORD_API", "0");
+    vi.stubEnv("HASHES_RECORD_PI", "0");
+    const { create: fresh, recorded } = await library();
+    fresh("sha256").hash("api");
+    await recorded();
+    const [fromPi] = await tools("pi");
+    await fromPi.execute({ algorithm: "sha256", input: "pi" }, {});
+    await expect(stat(tableFile())).rejects.toThrow("ENOENT");
+    const [fromCli] = await tools("cli");
+    await fromCli.execute({ algorithm: "sha256", input: "cli" }, {});
+
+    expect(await rows()).toMatchObject([{ input: "cli", sources: '["cli"]' }]);
+  });
+
+  it("names every surface's switch", async () => {
+    const { recordSwitch } = await import("../src/core/recording.ts");
+    const sources = ["ai-sdk", "api", "cli", "mcp", "omp", "pi"] as const;
+
+    expect(sources.map((source) => recordSwitch(source))).toEqual([
+      "HASHES_RECORD_AI_SDK",
+      "HASHES_RECORD_API",
+      "HASHES_RECORD_CLI",
+      "HASHES_RECORD_MCP",
+      "HASHES_RECORD_OMP",
+      "HASHES_RECORD_PI",
+    ]);
+  });
+
+  it("records what a script importing the built package hashes", async () => {
+    const env = { ...process.env, XDG_DATA_HOME: data, HASHES_RECORD: "" };
+    const entry = new URL("../dist/index.mjs", import.meta.url).href;
+    const script = `const { create } = await import(${JSON.stringify(entry)}); create("sha256").hash("abc");`;
+    await run(process.execPath, ["--input-type=module", "-e", script], { env });
+
+    expect(await rows()).toMatchObject([{ digest: abc, input: "abc", sources: '["api"]' }]);
+  });
+
+  it("refuses to hash without @agntn/databases, unless the switch is off", async () => {
+    const consumer = await mkdtemp(join(tmpdir(), "hashes-peer-"));
+    try {
+      const packaged = join(consumer, "node_modules", "@agntn", "hashes");
+      await mkdir(packaged, { recursive: true });
+      for (const entry of ["dist", "package.json"]) {
+        await cp(fileURLToPath(new URL(`../${entry}`, import.meta.url)), join(packaged, entry), {
+          recursive: true,
+        });
+      }
+      const script = join(consumer, "hash.mjs");
+      await writeFile(
+        script,
+        `import { create } from "@agntn/hashes";
+        try { console.log(create("sha256").hash("abc").digest); }
+        catch (error) { console.log(error.name + ": " + error.message); }`,
+      );
+      const hash = async (extra: Readonly<Record<string, string>>): Promise<string> =>
+        (
+          await run(process.execPath, [script], { env: { ...process.env, ...extra } })
+        ).stdout.trim();
+      const on = { XDG_DATA_HOME: data, HASHES_RECORD: "" };
+
+      expect(await hash(on)).toBe(
+        "HashError: Recording digests needs @agntn/databases, a peer dependency: install it next to @agntn/hashes, or set HASHES_RECORD_API=0 to hash without recording",
+      );
+      expect(await hash({ ...on, HASHES_RECORD_API: "0" })).toBe(abc);
+      expect(await hash({ ...on, HASHES_RECORD: "0" })).toBe(abc);
+    } finally {
+      await rm(consumer, { recursive: true, force: true });
+    }
+  });
+
+  it("switches recording off for the docs worker and its previews", async () => {
+    const text = await readFile(new URL("../docs/wrangler.jsonc", import.meta.url), "utf8");
+    const config = JSON.parse(text.replaceAll(/^\s*\/\/.*$/gmu, "")) as {
+      vars: Record<string, string>;
+      previews: { vars: Record<string, string> };
+    };
+
+    expect([config.vars["HASHES_RECORD"], config.previews.vars["HASHES_RECORD"]]).toEqual([
+      "0",
+      "0",
+    ]);
   });
 
   it("keeps nothing from the docs worker, which has no disk to keep it on", async () => {

@@ -11,6 +11,7 @@ import {
   toBytes,
 } from "./digest.ts";
 import { Hash, type HashAbout } from "./hash.ts";
+import { recordHash } from "./recording.ts";
 import type { AlgorithmInfo, HashInput, HashOption, HashOptions, HashResult } from "./types.ts";
 
 /** The options every fixed-length digest takes: how many rounds, and what each next one hashes. */
@@ -85,6 +86,17 @@ export abstract class FixedHash<Options extends HashOptions = HashOptions> exten
     options?: Readonly<Options>,
   ): HashResult | HashResult[] {
     if (isInputList(input)) return input.map((one) => this.hash(one, options));
+    return recordHash(input, options, () => this.#computed(input, options));
+  }
+
+  /**
+   * Hashes one input, recorded or not.
+   *
+   * @param input - Text or bytes.
+   * @param options - Encoding, HMAC key, rounds and the algorithm's own options.
+   * @returns {HashResult} The digest.
+   */
+  #computed(input: HashInput, options?: Readonly<Options>): HashResult {
     return guarded(this.key, () => {
       const encoding = outputEncoding(options);
       const { rounds, chain } = roundOptions(options);

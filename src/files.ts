@@ -13,6 +13,7 @@ import {
   type ManifestEntry,
   type ParsedManifestEntry,
 } from "./core/manifest.ts";
+import { unrecorded } from "./core/recording.ts";
 import { resolveAlgorithm } from "./core/resolve.ts";
 import type { HashOptions, HashResult } from "./core/types.ts";
 
@@ -104,8 +105,11 @@ export async function hashFile(
   const { algorithm, ...rest } = options;
   const hash = resolveAlgorithm(algorithm);
   try {
-    if (!streams(hash, rest)) return hash.hash(new Uint8Array(await readFile(path)), rest);
-    const shape = hash.hash(new Uint8Array(), rest);
+    if (!streams(hash, rest)) {
+      const bytes = new Uint8Array(await readFile(path));
+      return unrecorded(() => hash.hash(bytes, rest));
+    }
+    const shape = unrecorded(() => hash.hash(new Uint8Array(), rest));
     const hasher = hash.hasher(rest);
     for await (const chunk of createReadStream(path)) hasher.update(chunk as Uint8Array);
     const { encoding: _encoding, ...reported } = shape.options;

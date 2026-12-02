@@ -7,6 +7,7 @@ import { kdfDigests } from "../algorithms/pbkdf2.ts";
 import { bcryptBase64, BCRYPT_MAX_COST, BCRYPT_MIN_COST } from "./bcrypt.ts";
 import { parameterText } from "./digest.ts";
 import { InvalidOptionError } from "./errors.ts";
+import { unrecorded } from "./recording.ts";
 import { algorithms, create, has } from "./registry.ts";
 import type { AlgorithmInfo, HashOptions, HashResult } from "./types.ts";
 
@@ -545,8 +546,8 @@ export function identifyDigest(texts: readonly string[]): DigestIdentity[];
 export function identifyDigest(
   text: string | readonly string[],
 ): DigestIdentity | DigestIdentity[] {
-  if (Array.isArray(text)) return text.map((each: string) => identifyOne(each));
-  return identifyOne(text as string);
+  if (Array.isArray(text)) return unrecorded(() => text.map((each: string) => identifyOne(each)));
+  return unrecorded(() => identifyOne(text as string));
 }
 
 /**

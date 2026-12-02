@@ -1,11 +1,15 @@
 /**
- * Every digest the hash tools give, kept in a SQLite table with the recipe behind it, so a digest
- * can be looked up later. On by default, `HASHES_RECORD=0` turns it off. Node modules load on the
- * first digest, so the AI SDK entry still imports anywhere, and a host without a disk keeps none.
+ * Every digest the hash tools and the library give, kept in a SQLite table with the recipe behind
+ * it, so a digest can be looked up later. On by default: `HASHES_RECORD=0` turns all of it off,
+ * `HASHES_RECORD_<SURFACE>=0` one surface. Node modules load on the first digest, so the AI SDK
+ * entry still imports anywhere, and a host without a disk keeps none.
  */
 
 import type { ToolDefinition, ToolResult } from "@agntn/tools";
+import { recordingReady, unrecorded, type LibraryDigest, type Source } from "./core/recording.ts";
 import { hashesTools } from "./tools.ts";
+
+export type { Source } from "./core/recording.ts";
 
 /** `migrations/` beside `src/`, or `dist/migrations` in the package. */
 const MIGRATIONS = new URL("../migrations", import.meta.url);
@@ -39,11 +43,8 @@ export const OPTION_COLUMNS: Readonly<Record<string, string>> = {
 /** Options that tell nothing about the digest's bytes; bcrypt's `crypt` is its cost, salt and digest again. */
 const IGNORED = new Set(["encoding", "key", "hmac", "crypt"]);
 
-/** The surface a digest came through: the CLI, an MCP server, `callTool`, Pi, OMP or the AI SDK. */
-export type Source = "ai-sdk" | "api" | "cli" | "mcp" | "omp" | "pi";
-
-/** Most parameters one statement may bind. */
-const MAX_PARAMS = 100;
+/** Characters of JSON one statement carries, so a batch of long inputs goes in pieces. */
+const STATEMENT_JSON = 8_000_000;
 
 /** Where a digest came from, beyond the digest itself. */
 interface Recipe {
@@ -68,14 +69,10 @@ interface Digest {
   readonly options: Readonly<Record<string, unknown>>;
 }
 
-/** Rows that share everything but digest, input and salt. */
-interface Batch {
-  readonly columns: readonly string[];
-  readonly shared: readonly unknown[];
-  readonly rows: readonly (readonly unknown[])[];
-}
+/** One row, by column. Every column name comes from this file, never from a caller. */
+type Row = Readonly<Record<string, unknown>>;
 
-type Writer = (batch: Readonly<Batch>) => Promise<void>;
+type Writer = (rows: readonly Row[]) => Promise<void>;
 
 /** A recipe seen again keeps its row and adds the new surface, sorted, each once. */
 const MERGE_SOURCES = `ON CONFLICT DO UPDATE SET sources = (
@@ -85,16 +82,6 @@ const MERGE_SOURCES = `ON CONFLICT DO UPDATE SET sources = (
 
 /** Opened once per process. A failed open tries again on the next digest. */
 let writer: Promise<Writer | undefined> | undefined;
-
-/**
- * An environment variable, where the host has an environment at all.
- *
- * @param name - The variable.
- * @returns {string | undefined} Its value.
- */
-function env(name: string): string | undefined {
-  return globalThis.process?.env[name];
-}
 
 /**
  * A string argument, or the fallback.
@@ -243,7 +230,7 @@ function seedText(value: unknown): unknown {
  * The option columns of a digest, salt apart, or nothing when one has no column.
  *
  * @param options - The options it ran with.
- * @returns {[string, unknown][] | undefined} Column and value pairs, sorted by column.
+ * @returns {[string, unknown][] | undefined} Column and value pairs.
  */
 function optionColumns(
   options: Readonly<Record<string, unknown>>,
@@ -255,7 +242,7 @@ function optionColumns(
     if (column === undefined) return undefined;
     pairs.push([column, column === "seed" ? seedText(value) : value]);
   }
-  return pairs.toSorted(([a], [b]) => a.localeCompare(b));
+  return pairs;
 }
 
 /**
@@ -266,7 +253,7 @@ function optionColumns(
 async function tablePath(): Promise<string> {
   const { homedir } = await import("node:os");
   const { join } = await import("node:path");
-  const data = env("XDG_DATA_HOME");
+  const data = globalThis.process?.env["XDG_DATA_HOME"];
   const root = data === undefined || data === "" ? join(homedir(), ".local", "share") : data;
   return join(root, "agntn", "hashes.db");
 }
@@ -287,75 +274,114 @@ async function openWriter(): Promise<Writer> {
   const { applyMigrations, open } = await import("@agntn/databases");
   const db = await open(`sqlite:${path}`);
   await applyMigrations(db, { directory: fileURLToPath(MIGRATIONS) });
-  return async ({ columns, shared, rows }) => {
-    const own = ["digest", "input", "salt"];
-    const perStatement = Math.floor((MAX_PARAMS - shared.length) / own.length);
-    for (let start = 0; start < rows.length; start += perStatement) {
-      const chunk = rows.slice(start, start + perStatement);
-      const sharedSlots = shared.map((_value, at) => `?${at + 1}`);
-      const values = chunk.map((_row, at) => {
-        const first = shared.length + at * own.length;
-        const ownSlots = own.map((_column, index) => `?${first + index + 1}`);
-        return `(${[...sharedSlots, ...ownSlots].join(", ")})`;
-      });
-      await db.execute(
-        `INSERT INTO hashes (${[...columns, ...own].join(", ")}) VALUES ${values.join(", ")} ${MERGE_SOURCES}`,
-        { params: [...shared, ...chunk.flat()] as never },
-      );
+  return async (rows) => {
+    for (const chunk of chunksOf(rows)) {
+      await db.execute(insertOf(chunk), { params: [JSON.stringify(chunk)] });
     }
   };
 }
 
 /**
- * The rows of one answer, grouped by the options they share.
+ * Splits rows into statements of about `STATEMENT_JSON` characters each, one row at least.
  *
- * @param recipe - Inputs, key and surface.
- * @param digests - What the answer reported, one per input.
- * @returns {Batch[]} One batch per set of options.
+ * @param rows - The rows.
+ * @returns {Row[][]} The rows of each statement, in order.
  */
-function batchesOf(recipe: Readonly<Recipe>, digests: readonly unknown[]): Batch[] {
-  const at = new Date().toISOString();
-  const groups = new Map<string, { columns: string[]; shared: unknown[]; rows: unknown[][] }>();
-  digests.forEach((digest, position) => {
-    const input = recipe.inputs[position];
-    if (!isDigest(digest) || input === undefined || (recipe.stdin && input === "-")) return;
-    const options = optionColumns(
-      recipe.secret === null ? digest.options : { ...digest.options, secret: recipe.secret },
-    );
-    if (options === undefined) return;
-    const columns = [
-      "at",
-      "sources",
-      "algorithm",
-      "operation",
-      "input_encoding",
-      "key",
-      "key_encoding",
-    ];
-    const shared = [
-      at,
-      JSON.stringify([recipe.source]),
-      digest.algorithm,
-      digest.operation,
-      recipe.inputEncoding,
-      recipe.key,
-      recipe.keyEncoding,
-    ];
-    const all = {
-      columns: [...columns, ...options.map(([column]) => column)],
-      shared: [...shared, ...options.map(([, value]) => value)],
-    };
-    const id = JSON.stringify(all);
-    const group = groups.get(id) ?? { ...all, rows: [] };
-    const salt = digest.options["salt"];
-    group.rows.push([hexOf(digest), input, typeof salt === "string" ? salt : null]);
-    groups.set(id, group);
-  });
-  return [...groups.values()];
+function chunksOf(rows: readonly Row[]): Row[][] {
+  const chunks: Row[][] = [];
+  let size = STATEMENT_JSON;
+  for (const row of rows) {
+    const length = JSON.stringify(row).length;
+    if (size + length > STATEMENT_JSON) {
+      chunks.push([]);
+      size = 0;
+    }
+    chunks.at(-1)?.push(row);
+    size += length;
+  }
+  return chunks;
 }
 
 /**
- * Stores the digests of one answer. A file that can't be written loses them, never the answer.
+ * One insert for many rows, read from a JSON array, since each statement starts a process.
+ *
+ * @param rows - The rows; a column a row leaves out stays empty.
+ * @returns {string} The statement, its one parameter the rows as JSON.
+ */
+function insertOf(rows: readonly Row[]): string {
+  const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+  const values = columns.map((column) => `value ->> '$.${column}'`);
+  return `INSERT INTO hashes (${columns.join(", ")}) SELECT ${values.join(", ")} FROM json_each(?1) WHERE true ${MERGE_SOURCES}`;
+}
+
+/**
+ * The option columns of a digest, with the secret the call gave, or nothing when one has none.
+ *
+ * @param recipe - Where the secret comes from.
+ * @param digest - The digest and its options.
+ * @returns {[string, unknown][] | undefined} Column and value pairs.
+ */
+function recipeColumns(recipe: Readonly<Recipe>, digest: Digest): [string, unknown][] | undefined {
+  const { options } = digest;
+  return optionColumns(recipe.secret === null ? options : { ...options, secret: recipe.secret });
+}
+
+/**
+ * The rows of one answer, one per input that gave a digest.
+ *
+ * @param recipe - Inputs, key and surface.
+ * @param digests - What the answer reported, one per input.
+ * @returns {Row[]} The rows.
+ */
+function rowsOf(recipe: Readonly<Recipe>, digests: readonly unknown[]): Row[] {
+  const at = new Date().toISOString();
+  return digests.flatMap((digest, position) => {
+    const input = recipe.inputs[position];
+    if (!isDigest(digest) || input === undefined || (recipe.stdin && input === "-")) return [];
+    const options = recipeColumns(recipe, digest);
+    if (options === undefined) return [];
+    const salt = digest.options["salt"];
+    return [
+      {
+        at,
+        sources: JSON.stringify([recipe.source]),
+        algorithm: digest.algorithm,
+        operation: digest.operation,
+        input_encoding: recipe.inputEncoding,
+        key: recipe.key,
+        key_encoding: recipe.keyEncoding,
+        ...Object.fromEntries(options),
+        digest: hexOf(digest),
+        input,
+        salt: typeof salt === "string" ? salt : null,
+      },
+    ];
+  });
+}
+
+/**
+ * Stores rows. A file that can't be written loses them, never the answer.
+ *
+ * @param rows - The rows.
+ * @returns {Promise<void>} Once they're in, or given up on.
+ */
+async function write(rows: readonly Row[]): Promise<void> {
+  if (rows.length === 0) return;
+  writer ??= openWriter().catch(() => {
+    writer = undefined;
+    return undefined;
+  });
+  try {
+    await (
+      await writer
+    )?.(rows);
+  } catch {
+    /* A locked or full disk drops these rows. The next digest tries again. */
+  }
+}
+
+/**
+ * Stores the digests of one answer.
  *
  * @param call - The tool, its arguments and the surface.
  * @param result - Its answer.
@@ -364,22 +390,37 @@ function batchesOf(recipe: Readonly<Recipe>, digests: readonly unknown[]): Batch
 async function record(call: Readonly<Call>, result: ToolResult): Promise<void> {
   const recipe = recipeOf(call);
   if (recipe === undefined || result.isError === true) return;
-  const batches = batchesOf(recipe, digestsOf(result.details));
-  if (batches.length === 0) return;
-  writer ??= openWriter().catch(() => {
-    writer = undefined;
-    return undefined;
-  });
-  try {
-    const write = await writer;
-    for (const batch of batches) await write?.(batch);
-  } catch {
-    /* A locked or full disk drops these rows. The next digest tries again. */
-  }
+  await write(rowsOf(recipe, digestsOf(result.details)));
 }
 
 /**
- * Tools whose every digest is stored after they answer, unless `HASHES_RECORD` is `0`.
+ * Stores what the library's own `hash()` calls gave, each digest with its own input and key.
+ *
+ * @param digests - Copies taken as each call returned.
+ * @returns {Promise<void>} Once the rows are in, or given up on.
+ */
+export async function keepDigests(digests: readonly LibraryDigest[]): Promise<void> {
+  await write(
+    digests.flatMap((digest) =>
+      rowsOf(
+        {
+          inputs: [digest.input],
+          inputEncoding: digest.inputEncoding,
+          key: digest.key,
+          keyEncoding: digest.keyEncoding,
+          stdin: false,
+          secret: digest.secret,
+          source: "api",
+        },
+        [digest],
+      ),
+    ),
+  );
+}
+
+/**
+ * Tools whose every digest is stored after they answer, unless `HASHES_RECORD` or the surface's
+ * own switch is `0`. A digest tool refuses to run when it would record and can't.
  *
  * @param tools - The definitions, such as `hashesTools` or the CLI's own commands.
  * @param source - The surface they serve.
@@ -394,9 +435,9 @@ export function recordHashes<const T extends readonly ToolDefinition[]>(
   const wrapped = list.map((tool): ToolDefinition => ({
     ...tool,
     execute: async (input, context) => {
-      const result = await tool.execute(input, context);
-      if (env("HASHES_RECORD") !== "0")
-        await record({ name: tool.name, args: input, source }, result);
+      const records = Object.hasOwn(SHAPES, tool.name) && recordingReady(source);
+      const result = await unrecorded(() => tool.execute(input, context));
+      if (records) await record({ name: tool.name, args: input, source }, result);
       return result;
     },
   }));
