@@ -66,7 +66,7 @@ async function serveMcp(): Promise<void> {
   const record: unknown = source ? await import(sourceRecord.href) : await import("./record.ts");
   if (!isRecordModule(record)) throw new TypeError("The record module has no recordedTools");
   const { serveStdio } = await import("@agntn/tools/stdio");
-  serveStdio(() => module.createMcpServer(record.recordedTools()));
+  serveStdio(() => module.createMcpServer(record.recordedTools("mcp")));
 }
 
 /**
@@ -88,8 +88,8 @@ if (argv.length === 1 && argv[0] === "mcp") {
       name: "hashes",
       version,
       description: "Hash, HMAC, verify and look up hash and key derivation algorithms",
-      tools: recordedTools(),
-      commands: recordHashes(cliCommands),
+      tools: recordedTools("cli"),
+      commands: recordHashes(cliCommands, "cli"),
       default: "algorithms",
       fallback: "hash",
       mcp: true,

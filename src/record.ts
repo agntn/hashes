@@ -39,6 +39,9 @@ export const OPTION_COLUMNS: Readonly<Record<string, string>> = {
 /** Options that tell nothing about the digest's bytes; bcrypt's `crypt` is its cost, salt and digest again. */
 const IGNORED = new Set(["encoding", "key", "hmac", "crypt"]);
 
+/** The surface a digest came through: the CLI, an MCP server, `callTool`, Pi, OMP or the AI SDK. */
+export type Source = "ai-sdk" | "api" | "cli" | "mcp" | "omp" | "pi";
+
 /** Most parameters one statement may bind. */
 const MAX_PARAMS = 100;
 
@@ -52,6 +55,8 @@ interface Recipe {
   readonly stdin: boolean;
   /** Argon2's secret in lowercase hex, which its answer leaves out, so it comes from the call. */
   readonly secret: string | null;
+  /** The surface the call came through. */
+  readonly source: Source;
 }
 
 /** A digest the way the tools report it. */
@@ -71,6 +76,12 @@ interface Batch {
 }
 
 type Writer = (batch: Readonly<Batch>) => Promise<void>;
+
+/** A recipe seen again keeps its row and adds the new surface, sorted, each once. */
+const MERGE_SOURCES = `ON CONFLICT DO UPDATE SET sources = (
+  SELECT json_group_array(value ORDER BY value) FROM (
+    SELECT value FROM json_each(hashes.sources) UNION SELECT value FROM json_each(excluded.sources)
+  ))`;
 
 /** Opened once per process. A failed open tries again on the next digest. */
 let writer: Promise<Writer | undefined> | undefined;
@@ -108,6 +119,13 @@ const SHAPES: Readonly<Record<string, Shape>> = {
   hashes_verify: "verify",
 };
 
+/** One tool call, as the wrapper saw it. */
+interface Call {
+  readonly name: string;
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly source: Source;
+}
+
 /** The part of a recipe the shape decides. */
 type Parts = Pick<Recipe, "inputs" | "key" | "stdin">;
 
@@ -134,11 +152,11 @@ function partsOf(shape: Shape, args: Readonly<Record<string, unknown>>): Parts {
 /**
  * Inputs and key of a call that hashes text, from the tool's own arguments.
  *
- * @param name - The tool.
- * @param args - Its arguments.
+ * @param call - The tool, its arguments and the surface it came through.
  * @returns {Recipe | undefined} The recipe, none for a tool that gives no digest of a known input.
  */
-function recipeOf(name: string, args: Readonly<Record<string, unknown>>): Recipe | undefined {
+function recipeOf(call: Readonly<Call>): Recipe | undefined {
+  const { name, args, source } = call;
   const shape = SHAPES[name];
   if (shape === undefined || args["file"] === true) return undefined;
   const parts = partsOf(shape, args);
@@ -147,6 +165,7 @@ function recipeOf(name: string, args: Readonly<Record<string, unknown>>): Recipe
     inputEncoding: text(args["inputEncoding"], "utf8"),
     keyEncoding: parts.key === null ? null : text(args["keyEncoding"], "utf8"),
     secret: secretOf(args),
+    source,
   };
 }
 
@@ -280,7 +299,7 @@ async function openWriter(): Promise<Writer> {
         return `(${[...sharedSlots, ...ownSlots].join(", ")})`;
       });
       await db.execute(
-        `INSERT OR IGNORE INTO hashes (${[...columns, ...own].join(", ")}) VALUES ${values.join(", ")}`,
+        `INSERT INTO hashes (${[...columns, ...own].join(", ")}) VALUES ${values.join(", ")} ${MERGE_SOURCES}`,
         { params: [...shared, ...chunk.flat()] as never },
       );
     }
@@ -290,7 +309,7 @@ async function openWriter(): Promise<Writer> {
 /**
  * The rows of one answer, grouped by the options they share.
  *
- * @param recipe - Inputs and key.
+ * @param recipe - Inputs, key and surface.
  * @param digests - What the answer reported, one per input.
  * @returns {Batch[]} One batch per set of options.
  */
@@ -304,9 +323,18 @@ function batchesOf(recipe: Readonly<Recipe>, digests: readonly unknown[]): Batch
       recipe.secret === null ? digest.options : { ...digest.options, secret: recipe.secret },
     );
     if (options === undefined) return;
-    const columns = ["at", "algorithm", "operation", "input_encoding", "key", "key_encoding"];
+    const columns = [
+      "at",
+      "sources",
+      "algorithm",
+      "operation",
+      "input_encoding",
+      "key",
+      "key_encoding",
+    ];
     const shared = [
       at,
+      JSON.stringify([recipe.source]),
       digest.algorithm,
       digest.operation,
       recipe.inputEncoding,
@@ -329,17 +357,12 @@ function batchesOf(recipe: Readonly<Recipe>, digests: readonly unknown[]): Batch
 /**
  * Stores the digests of one answer. A file that can't be written loses them, never the answer.
  *
- * @param name - The tool.
- * @param args - Its arguments.
+ * @param call - The tool, its arguments and the surface.
  * @param result - Its answer.
  * @returns {Promise<void>} Once the rows are in, or given up on.
  */
-async function record(
-  name: string,
-  args: Readonly<Record<string, unknown>>,
-  result: ToolResult,
-): Promise<void> {
-  const recipe = recipeOf(name, args);
+async function record(call: Readonly<Call>, result: ToolResult): Promise<void> {
+  const recipe = recipeOf(call);
   if (recipe === undefined || result.isError === true) return;
   const batches = batchesOf(recipe, digestsOf(result.details));
   if (batches.length === 0) return;
@@ -359,16 +382,21 @@ async function record(
  * Tools whose every digest is stored after they answer, unless `HASHES_RECORD` is `0`.
  *
  * @param tools - The definitions, such as `hashesTools` or the CLI's own commands.
+ * @param source - The surface they serve.
  * @returns {T} The same tools in the same order, each `execute` wrapped.
  */
-export function recordHashes<const T extends readonly ToolDefinition[]>(tools: T): T {
+export function recordHashes<const T extends readonly ToolDefinition[]>(
+  tools: T,
+  source: Source,
+): T {
   /** Widened: over the union, tsc can't see each wrapper hands its own tool's input back. */
   const list: readonly ToolDefinition[] = tools;
   const wrapped = list.map((tool): ToolDefinition => ({
     ...tool,
     execute: async (input, context) => {
       const result = await tool.execute(input, context);
-      if (env("HASHES_RECORD") !== "0") await record(tool.name, input, result);
+      if (env("HASHES_RECORD") !== "0")
+        await record({ name: tool.name, args: input, source }, result);
       return result;
     },
   }));
@@ -378,8 +406,9 @@ export function recordHashes<const T extends readonly ToolDefinition[]>(tools: T
 /**
  * The hash tools, each digest they give stored.
  *
+ * @param source - The surface they serve.
  * @returns {typeof hashesTools} `hashesTools`, recorded.
  */
-export function recordedTools(): typeof hashesTools {
-  return recordHashes(hashesTools);
+export function recordedTools(source: Source): typeof hashesTools {
+  return recordHashes(hashesTools, source);
 }
