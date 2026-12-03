@@ -120,11 +120,11 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "@agntn/databases": "catalog:deps",
     "@agntn/tools": "catalog:deps",
     "@modelcontextprotocol/server": "catalog:deps"
   },
   "devDependencies": {
+    "@agntn/databases": "catalog:deps",
     "@agntn/ox": "catalog:dev",
     "@earendil-works/pi-coding-agent": "catalog:dev",
     "@modelcontextprotocol/client": "catalog:dev",
@@ -142,6 +142,7 @@
     "vite-plus": "catalog:"
   },
   "peerDependencies": {
+    "@agntn/databases": ">=0.0.1 <0.1.0",
     "@earendil-works/pi-coding-agent": ">=0.84.2 <2",
     "@oh-my-pi/pi-coding-agent": ">=18.0.0 <19",
     "ai": ">=7.0.0"

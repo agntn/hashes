@@ -4,6 +4,9 @@ import { hashesTheme } from "./shiki-theme";
 /** Bundled from the checkout's sources: no dist/ needed, imports resolve from the root. */
 const librarySource = resolve(import.meta.dirname, "../src");
 
+/** The prerender hashes every sample with the library, and none of them belongs in anyone's table. */
+process.env["HASHES_RECORD"] = "0";
+
 /** Runtime deps of src/mcp.ts, listed in docs/ too so Vite settles on one copy. */
 const libraryDependencies = ["@agntn/tools", "@modelcontextprotocol/server"];
 

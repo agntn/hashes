@@ -8,6 +8,7 @@ import {
   toBytes,
 } from "./digest.ts";
 import { Hash, type HashAbout } from "./hash.ts";
+import { recordHash } from "./recording.ts";
 import type { AlgorithmInfo, HashInput, HashOption, HashOptions, HashResult } from "./types.ts";
 
 /** A derived key, and what a caller needs to derive it again: the salt it drew, its costs. */
@@ -66,6 +67,17 @@ export abstract class Kdf<Options extends HashOptions = HashOptions> extends Has
     options?: Readonly<Options>,
   ): HashResult | HashResult[] {
     if (isInputList(input)) return input.map((one) => this.hash(one, options));
+    return recordHash(input, options, () => this.#computed(input, options));
+  }
+
+  /**
+   * Derives a key from one input, recorded or not.
+   *
+   * @param input - The password or secret.
+   * @param options - Encoding and the algorithm's own options.
+   * @returns {HashResult} The derived key.
+   */
+  #computed(input: HashInput, options?: Readonly<Options>): HashResult {
     return guarded(this.key, () => {
       if (options?.key !== undefined) throw new Error(`${this.key} has no HMAC mode`);
       assertOneRound(options, `${this.key} ${this.roundsNote}`);

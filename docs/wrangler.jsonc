@@ -4,7 +4,8 @@
   "account_id": "6ef8d3cbe19975e93d994f25228488e7",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "NUXT_SITE_URL": "https://hashes.agntn.dev"
+    "NUXT_SITE_URL": "https://hashes.agntn.dev",
+    "HASHES_RECORD": "0"
   },
   "workers_dev": true,
   "preview_urls": true,
@@ -24,7 +25,8 @@
   },
   "previews": {
     "vars": {
-      "NUXT_SITE_URL": "https://hashes.agntn.dev"
+      "NUXT_SITE_URL": "https://hashes.agntn.dev",
+      "HASHES_RECORD": "0"
     },
     "d1_databases": [
       {
