@@ -22,7 +22,7 @@ catalog:
 catalogs:
   deps:
     "@agntn/databases": 0.0.1
-    "@agntn/tools": 0.4.1
+    "@agntn/tools": 0.4.2
     "@modelcontextprotocol/sdk": 1.32.2
     "@modelcontextprotocol/server": 2.4.0
     "@nuxtjs/mcp-toolkit": 0.24.3

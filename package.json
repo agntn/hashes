@@ -144,7 +144,7 @@
   "peerDependencies": {
     "@agntn/databases": ">=0.0.1 <0.1.0",
     "@earendil-works/pi-coding-agent": ">=0.84.2 <2",
-    "@oh-my-pi/pi-coding-agent": ">=18.0.0 <19",
+    "@oh-my-pi/pi-coding-agent": ">=18.0.0 <20",
     "ai": ">=7.0.0"
   },
   "peerDependenciesMeta": {

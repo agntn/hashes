@@ -1,17 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
-// Compiled OMP injects only the package root into extensions, so the renderers run
-// against a capturing Text and the TUI barrel must stay off the load path.
-vi.mock("@oh-my-pi/pi-coding-agent", () => ({
-  Text: class {
-    readonly text: string;
-
-    constructor(text: string) {
-      this.text = text;
-    }
-  },
-}));
+/** An empty package root, so a runtime import of `Text`, gone since OMP 19.2, fails as it does on load. */
+vi.mock("@oh-my-pi/pi-coding-agent", () => ({}));
+/** Compiled OMP injects no TUI barrel, so loading it has to fail the test. */
 vi.mock("@oh-my-pi/pi-coding-agent/tui", () => {
   throw new Error("The OMP host does not inject the TUI barrel");
 });
@@ -29,11 +21,7 @@ import {
 import { Value } from "typebox/value";
 import { ToolInputError } from "@agntn/tools";
 import { TOOL_ARGUMENTS } from "../src/tool-operations.ts";
-import {
-  ompTestTheme as theme,
-  ompToolContext,
-  registerOmpExtension,
-} from "./fixtures/omp-host.ts";
+import { ompTestThemes, ompToolContext, registerOmpExtension } from "./fixtures/omp-host.ts";
 
 const CONTROL_BYTES = /[\u0000-\u001F\u007F-\u009F]/;
 
@@ -41,8 +29,17 @@ async function registerTool(name: string): Promise<ToolDefinition> {
   return (await registerOmpExtension(hashesExtension)).tool(name);
 }
 
-function renderedText(component: unknown): string {
-  return (component as { text: string }).text;
+/** Wide enough that no line in these tests wraps. */
+const WIDTH = 200;
+
+/**
+ * The rows OMP reads from a renderer, joined the way they stack on screen.
+ *
+ * @param component - What the renderer returned.
+ * @returns {string} One row per line.
+ */
+function rendered(component: unknown): string {
+  return (component as { render: (width: number) => readonly string[] }).render(WIDTH).join("\n");
 }
 
 const sharedSchemas = {
@@ -263,88 +260,94 @@ describe("omp hashes extension", () => {
     expect(result.details).toMatchObject({ match: true, algorithm: "md5" });
   });
 
-  it("keeps the HMAC key off the status line and sanitizes the input", async () => {
-    const text = renderedText(
-      (await registerTool("hashes_hmac_compute")).renderCall?.(
-        { algorithm: "sha256", input: "\u001B]0;evil\u0007msg\nnext", key: "hunter2" },
-        { expanded: false, isPartial: false },
-        theme,
-      ),
-    );
-
-    expect(text).not.toMatch(CONTROL_BYTES);
-    expect(text).not.toContain("hunter2");
-    expect(text).toBe("success:status.done accent(Hash HMAC): muted(sha256 msg next)");
-  });
-
-  it.each([
-    [false, undefined, "success:status.done"],
-    [true, undefined, "muted:status.pending"],
-    [true, 3, "frame-1"],
-  ] as const)(
-    "draws the call status with the host theme (partial=%s, frame=%s)",
-    async (isPartial, spinnerFrame, icon) => {
-      const text = renderedText(
-        (await registerTool("hashes_algorithms")).renderCall?.(
-          { category: "password" },
-          { expanded: false, isPartial, spinnerFrame },
+  describe.each(Object.entries(ompTestThemes))("renderers on %s", (_host, theme) => {
+    it("keeps the HMAC key off the status line and sanitizes the input", async () => {
+      const text = rendered(
+        (await registerTool("hashes_hmac_compute")).renderCall?.(
+          { algorithm: "sha256", input: "\u001B]0;evil\u0007msg\nnext", key: "hunter2" },
+          { expanded: false, isPartial: false },
           theme,
         ),
       );
 
-      expect(text).toBe(`${icon} accent(Hash Algorithms): muted(password)`);
-    },
-  );
+      expect(text).not.toMatch(CONTROL_BYTES);
+      expect(text).not.toContain("hunter2");
+      expect(text).toBe("success(status.done) accent(Hash HMAC): muted(sha256 msg next)");
+    });
 
-  it("summarizes a digest, a verdict and a listing, and nothing for an error", async () => {
-    const digest = renderedText(
-      (await registerTool("hashes_compute")).renderResult?.(
-        { content: [], details: { algorithm: "sha256", digest: "ab\u001B[31mcd" } },
-        { expanded: false, isPartial: false },
-        theme,
-      ),
-    );
-    const verdict = renderedText(
-      (await registerTool("hashes_verify")).renderResult?.(
-        { content: [], details: { match: false } },
-        { expanded: false, isPartial: false },
-        theme,
-      ),
-    );
-    const failed = renderedText(
-      (await registerTool("hashes_algorithms")).renderResult?.(
-        { content: [], details: { algorithms: [1, 2] }, isError: true },
-        { expanded: false, isPartial: false },
-        theme,
-      ),
+    it.each([
+      [false, undefined, "success(status.done)"],
+      [true, undefined, "muted(status.pending)"],
+      [true, 3, "frame-1"],
+    ] as const)(
+      "draws the call status with the host theme (partial=%s, frame=%s)",
+      async (isPartial, spinnerFrame, icon) => {
+        const text = rendered(
+          (await registerTool("hashes_algorithms")).renderCall?.(
+            { category: "password" },
+            { expanded: false, isPartial, spinnerFrame },
+            theme,
+          ),
+        );
+
+        expect(text).toBe(`${icon} accent(Hash Algorithms): muted(password)`);
+      },
     );
 
-    expect(digest).toBe("success:status.done accent(Hash Compute) accent([read]) dim(sha256 abcd)");
-    expect(verdict).toBe("success:status.done accent(Hash Verify) accent([read]) dim(mismatch)");
-    expect(failed).toBe("error:status.error accent(Hash Algorithms) accent([read])");
-  });
+    it("summarizes a digest, a verdict and a listing, and nothing for an error", async () => {
+      const digest = rendered(
+        (await registerTool("hashes_compute")).renderResult?.(
+          { content: [], details: { algorithm: "sha256", digest: "ab\u001B[31mcd" } },
+          { expanded: false, isPartial: false },
+          theme,
+        ),
+      );
+      const verdict = rendered(
+        (await registerTool("hashes_verify")).renderResult?.(
+          { content: [], details: { match: false } },
+          { expanded: false, isPartial: false },
+          theme,
+        ),
+      );
+      const failed = rendered(
+        (await registerTool("hashes_algorithms")).renderResult?.(
+          { content: [], details: { algorithms: [1, 2] }, isError: true },
+          { expanded: false, isPartial: false },
+          theme,
+        ),
+      );
 
-  it("counts a list on the status line instead of previewing its entries", async () => {
-    const options = { expanded: false, isPartial: false };
-    const compute = await registerTool("hashes_compute");
-    const call = renderedText(
-      compute.renderCall?.({ algorithm: "sha256", input: ["a", "b", "c"] }, options, theme),
-    );
-    const digests = renderedText(
-      compute.renderResult?.({ content: [], details: { items: [{}, {}, {}] } }, options, theme),
-    );
-    const verdicts = renderedText(
-      (await registerTool("hashes_verify")).renderResult?.(
-        { content: [], details: { matches: 1, items: [{}, {}] } },
-        options,
-        theme,
-      ),
-    );
+      expect(digest).toBe(
+        "success(status.done) accent(Hash Compute) accent([read]) dim(sha256 abcd)",
+      );
+      expect(verdict).toBe("success(status.done) accent(Hash Verify) accent([read]) dim(mismatch)");
+      expect(failed).toBe("error(status.error) accent(Hash Algorithms) accent([read])");
+    });
 
-    expect(call).toBe("success:status.done accent(Hash Compute): muted(sha256 3 inputs)");
-    expect(digests).toBe("success:status.done accent(Hash Compute) accent([read]) dim(3 digests)");
-    expect(verdicts).toBe(
-      "success:status.done accent(Hash Verify) accent([read]) dim(1 of 2 match)",
-    );
+    it("counts a list on the status line instead of previewing its entries", async () => {
+      const options = { expanded: false, isPartial: false };
+      const compute = await registerTool("hashes_compute");
+      const call = rendered(
+        compute.renderCall?.({ algorithm: "sha256", input: ["a", "b", "c"] }, options, theme),
+      );
+      const digests = rendered(
+        compute.renderResult?.({ content: [], details: { items: [{}, {}, {}] } }, options, theme),
+      );
+      const verdicts = rendered(
+        (await registerTool("hashes_verify")).renderResult?.(
+          { content: [], details: { matches: 1, items: [{}, {}] } },
+          options,
+          theme,
+        ),
+      );
+
+      expect(call).toBe("success(status.done) accent(Hash Compute): muted(sha256 3 inputs)");
+      expect(digests).toBe(
+        "success(status.done) accent(Hash Compute) accent([read]) dim(3 digests)",
+      );
+      expect(verdicts).toBe(
+        "success(status.done) accent(Hash Verify) accent([read]) dim(1 of 2 match)",
+      );
+    });
   });
 });

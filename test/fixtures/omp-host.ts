@@ -88,16 +88,39 @@ export const ompToolContext = strictDouble<ExtensionContext>("ExtensionContext",
   ui: undefined,
 });
 
+/** Glyph table with a private field like OMP's, so a `symbol` torn off its table throws. */
+class Glyphs {
+  readonly #table: Readonly<Record<string, string>> = {
+    "format.bracketLeft": "[",
+    "format.bracketRight": "]",
+    "sep.dot": " | ",
+  };
+  readonly spinnerFrames = ["frame-0", "frame-1"];
+
+  symbol(key: string): string {
+    return this.#table[key] ?? key;
+  }
+}
+
 /**
- * A theme that writes its styling calls into the output, so a renderer test
- * can assert which color and symbol went where: `fg("accent", "x")` renders as
- * `accent(x)` and `styledSymbol("status.done", "success")` as
- * `success:status.done`.
+ * Writes each color into the output, so `fg("accent", "x")` reads as `accent(x)`.
+ *
+ * @param color - Theme color name.
+ * @param text - Text to color.
+ * @returns {string} The text wrapped in the color name.
  */
-export const ompTestTheme = strictDouble<Theme>("Theme", {
-  fg: (color, text) => `${color}(${text})`,
-  styledSymbol: (symbol, color) => `${color}:${symbol}`,
-  spinnerFrames: ["frame-0", "frame-1"],
-  format: strictDouble<Theme["format"]>("Theme.format", { bracketLeft: "[", bracketRight: "]" }),
-  sep: strictDouble<Theme["sep"]>("Theme.sep", { dot: " | " }),
-});
+const fg = (color: string, text: string): string => `${color}(${text})`;
+
+/** OMP 18 to 19.1 kept the glyphs on the theme itself. */
+class LegacyTheme extends Glyphs {
+  readonly fg = fg;
+}
+
+/**
+ * Themes a renderer test draws with: OMP 19.2 moved the glyphs under `symbols`,
+ * and the peer range still takes the older shape.
+ */
+export const ompTestThemes = {
+  "OMP 19.2": { fg, symbols: new Glyphs() } as unknown as Theme,
+  "OMP 19.1": new LegacyTheme() as unknown as Theme,
+};

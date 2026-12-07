@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { Text } from "@oh-my-pi/pi-coding-agent";
 import { sanitizeLine } from "@agntn/tools";
 import { registerOmpTools, type OmpRenderers, type OmpResultView } from "@agntn/tools/omp";
 
@@ -119,5 +118,5 @@ const renderers: Readonly<Record<string, OmpRenderers>> = {
 export default async function hashesExtension(pi: ExtensionAPI): Promise<void> {
   pi.setLabel("Hashes");
   const { recordedTools } = await loadTools();
-  registerOmpTools(pi, recordedTools("omp"), { Text, renderers });
+  registerOmpTools(pi, recordedTools("omp"), { renderers });
 }
