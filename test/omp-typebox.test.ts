@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 // OMP swaps `typebox` for its shim, whose objects have no `.properties` (#58).
 vi.mock("typebox", () => import("@oh-my-pi/omptype/typebox"));
-vi.mock("@oh-my-pi/pi-coding-agent", () => ({ Text: class {} }));
 
 import hashesExtension from "../extensions/omp/hashes.ts";
 import { ompToolContext, registerOmpExtension } from "./fixtures/omp-host.ts";
