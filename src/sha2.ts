@@ -9,4 +9,5 @@ export {
   sha256Bits,
   sha384,
   sha512,
+  sha512Batch,
 } from "./core/sha2.ts";

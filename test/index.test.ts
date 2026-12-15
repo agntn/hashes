@@ -2041,6 +2041,7 @@ describe("byte function subpaths", () => {
       "sha256Bits",
       "sha384",
       "sha512",
+      "sha512Batch",
     ],
     ripemd160: ["Ripemd160Hasher", "hash160", "ripemd160"],
     keccak: [

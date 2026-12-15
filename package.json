@@ -109,6 +109,7 @@
   },
   "scripts": {
     "build": "obuild",
+    "generate:sha512": "node codegen/generate.ts",
     "dev": "obuild --stub",
     "docs": "pnpm --filter docs dev",
     "docs:build": "pnpm --filter docs build",
@@ -139,7 +140,8 @@
     "typebox": "catalog:dev",
     "typescript": "catalog:dev",
     "vite": "catalog:",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "wabt": "catalog:dev"
   },
   "peerDependencies": {
     "@agntn/databases": ">=0.0.1 <0.1.0",

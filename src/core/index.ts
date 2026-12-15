@@ -82,6 +82,7 @@ export {
   sha256Bits,
   sha384,
   sha512,
+  sha512Batch,
 } from "./sha2.ts";
 export { XXHASH_BITS, xxhash, type XxhashBits } from "./xxhash.ts";
 export { algorithms, create, has, register } from "./registry.ts";

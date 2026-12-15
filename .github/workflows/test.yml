@@ -23,6 +23,9 @@ jobs:
           run-install: |
             - args: ['--frozen-lockfile']
 
+      - name: Check generated SHA-512
+        run: pnpm generate:sha512 --check
+
       - name: Lint
         run: pnpm lint
 
