@@ -49,11 +49,17 @@ describe("sha512Batch", () => {
 
   it.each(["absent", "blocked", "scalar only"])("matches OpenSSL with WASM %s", async (mode) => {
     const native = WebAssembly;
+    const rejected = new Set<string>();
+    const compiled = new Set<string>();
     class Restricted extends native.Module {
       constructor(bytes: Uint8Array<ArrayBuffer>) {
-        if (mode === "blocked" || Buffer.from(bytes).toString("base64") === simd)
+        const kernel = Buffer.from(bytes).toString("base64") === simd ? "SIMD" : "scalar";
+        if (mode === "blocked" || kernel === "SIMD") {
+          rejected.add(kernel);
           throw new native.CompileError();
+        }
         super(bytes);
+        compiled.add(kernel);
       }
     }
     vi.resetModules();
@@ -69,7 +75,7 @@ describe("sha512Batch", () => {
               CompileError: native.CompileError,
             },
       );
-      /* Start with an empty kernel cache for each host. */
+      if (mode === "absent") expect(globalThis.WebAssembly).toBeUndefined();
       const api = await import("../src/sha2.ts");
       const messages = [111, 0, 127, 128, 256].map(input);
       expect(api.sha512Batch(messages)).toEqual(messages.map(reference));
@@ -77,6 +83,10 @@ describe("sha512Batch", () => {
       expect(
         new api.Sha384Hasher().update(x.subarray(0, 113)).update(x.subarray(113)).digest(),
       ).toEqual(new Uint8Array(createHash("sha384").update(x).digest()));
+      if (mode !== "absent") {
+        expect(rejected).toEqual(new Set(mode === "blocked" ? ["SIMD", "scalar"] : ["SIMD"]));
+        expect(compiled).toEqual(new Set(mode === "blocked" ? [] : ["scalar"]));
+      }
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
