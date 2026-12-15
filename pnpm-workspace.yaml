@@ -54,6 +54,7 @@ catalogs:
     typebox: 1.4.4
     typescript: 7.0.2
     vue-tsc: 3.3.14
+    wabt: 1.0.39
     wrangler: 4.152.0
   # vue-tsc and Nuxt's type generation still need the TypeScript 5 API, which 7 no longer ships.
   nuxt:

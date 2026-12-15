@@ -99,8 +99,10 @@ describe("one byte function bundled with esbuild", () => {
     /* SHA-256's two tables plus its own initial value, and still no registry. */
     ["Sha224Hasher", 3, 4_500],
     ["sha224", 3, 4_500],
-    /* The same three tables as SHA-512, since its constructor picks either initial value. */
-    ["sha384", 3, 7_000],
+    /** Neither scalar digest needs the SIMD module. */
+    ["sha384", 3, 11_000],
+    ["sha512", 3, 11_000],
+    ["sha512Batch", 3, 16_000],
     ["keccak256", 1, 6_000],
     ["keccakF1600", 1, 6_000],
     ["shake256", 1, 6_000],
