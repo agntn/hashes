@@ -7,6 +7,7 @@ export {
   sha224,
   sha256,
   sha256Bits,
+  sha256Midstate,
   sha384,
   sha512,
   sha512Batch,

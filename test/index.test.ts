@@ -81,6 +81,7 @@ import {
   sha224,
   sha256,
   sha256Bits,
+  sha256Midstate,
   sha3_256,
   sha3_512,
   shake128,
@@ -1957,6 +1958,31 @@ describe("byte functions", () => {
   });
 });
 
+describe("SHA-256 midstate", () => {
+  it("stops before the padding block and returns independent bytes", () => {
+    const block = new Uint8Array(64);
+    const first = sha256Midstate(block);
+    const second = sha256Midstate(block);
+    first.fill(0);
+    expect(second.toHex()).toBe("da5698be17b9b46962335799779fbeca8ce5d491c0d26243bafef9ea1837a9d8");
+    expect(sha256(block).toHex()).toMatch(/^f5a5fd42/);
+  });
+
+  it("reads just the supplied view of an already padded message", () => {
+    const bytes = new Uint8Array(66);
+    const block = bytes.subarray(1, 65);
+    block.set([0x61, 0x62, 0x63, 0x80]);
+    block[63] = 24;
+    const original = bytes.slice();
+    expect(sha256Midstate(block).toHex()).toBe(createHash("sha256").update("abc").digest("hex"));
+    expect(bytes).toEqual(original);
+  });
+
+  it.each([0, 63, 65, 128])("rejects a block of %i bytes", (length) => {
+    expect(() => sha256Midstate(new Uint8Array(length))).toThrow("block must be 64 bytes");
+  });
+});
+
 describe("SHA-256 bit lengths", () => {
   it.each(SHA256_BIT_VECTORS)("hashes %i bits like NIST CAVP and RFC 6234", (bits, hex, digest) => {
     const bytes = Uint8Array.fromHex(hex);
@@ -2039,6 +2065,7 @@ describe("byte function subpaths", () => {
       "sha224",
       "sha256",
       "sha256Bits",
+      "sha256Midstate",
       "sha384",
       "sha512",
       "sha512Batch",
