@@ -1,4 +1,4 @@
-import { K, sha512Core } from "./sha512.ts";
+import { K, sha2Core } from "./sha512.ts";
 
 /** Expressions for the two halves of one SHA-512 word. */
 type Word = readonly [high: string, low: string];
@@ -53,24 +53,27 @@ export function compress(state: Int32Array, block: DataView, offset: number): vo
     return [high, `(${low} | 0)`];
   };
 
-  const core = sha512Core<Word>({
-    xor: bitwise("^"),
-    and: bitwise("&"),
-    rotate(input, bits) {
-      const halves: Word = bits < 32 ? input : [input[1], input[0]];
-      const n = bits % 32;
-      if (n === 0) return halves;
-      const [high, low] = halves;
-      return [
-        `((${high} >>> ${n}) | (${low} << ${32 - n}))`,
-        `((${low} >>> ${n}) | (${high} << ${32 - n}))`,
-      ];
+  const core = sha2Core<Word>(
+    {
+      xor: bitwise("^"),
+      and: bitwise("&"),
+      rotate(input, bits) {
+        const halves: Word = bits < 32 ? input : [input[1], input[0]];
+        const n = bits % 32;
+        if (n === 0) return halves;
+        const [high, low] = halves;
+        return [
+          `((${high} >>> ${n}) | (${low} << ${32 - n}))`,
+          `((${low} >>> ${n}) | (${high} << ${32 - n}))`,
+        ];
+      },
+      shift([high, low], n) {
+        return [`(${high} >>> ${n})`, `((${low} >>> ${n}) | (${high} << ${32 - n}))`];
+      },
+      sum,
     },
-    shift([high, low], n) {
-      return [`(${high} >>> ${n})`, `((${low} >>> ${n}) | (${high} << ${32 - n}))`];
-    },
-    sum,
-  });
+    64,
+  );
 
   const word = core.schedule((distance) => {
     const [high, low] = pair(`w${distance}`);

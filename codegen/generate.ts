@@ -36,8 +36,8 @@ function generate(name: string, source: string) {
 
 generate(
   "sha512",
-  `export const scalar = "${assemble("sha512", wat(false))}";
-export const simd = "${assemble("sha512", wat(true))}";
+  `export const scalar = "${assemble("sha512", wat("sha512"))}";
+export const simd = "${assemble("sha512", wat("simd"))}";
 
 ${typescript()}`,
 );

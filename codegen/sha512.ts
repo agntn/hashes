@@ -93,19 +93,26 @@ interface Words<W> {
 type State<W> = readonly [W, W, W, W, W, W, W, W];
 
 /**
- * FIPS 180-4, section 6.4.2. Only the emitter knows how wide a register is.
+ * FIPS 180-4, sections 6.2.2 and 6.4.2.
  *
- * @param ops - Operations on a 64-bit word.
+ * @param ops - Operations on one word.
+ * @param bits - SHA-256 and SHA-512 use different rotations.
  * @returns {object} The schedule and one round.
  */
-export function sha512Core<W>(ops: Words<W>) {
+export function sha2Core<W>(ops: Words<W>, bits: 32 | 64) {
   const { xor, and, rotate, shift, sum } = ops;
   return {
     schedule(back: (distance: number) => W) {
       const x = back(15),
         y = back(2);
-      const s0 = xor(rotate(x, 1), rotate(x, 8), shift(x, 7));
-      const s1 = xor(rotate(y, 19), rotate(y, 61), shift(y, 6));
+      const s0 =
+        bits === 32
+          ? xor(rotate(x, 7), rotate(x, 18), shift(x, 3))
+          : xor(rotate(x, 1), rotate(x, 8), shift(x, 7));
+      const s1 =
+        bits === 32
+          ? xor(rotate(y, 17), rotate(y, 19), shift(y, 10))
+          : xor(rotate(y, 19), rotate(y, 61), shift(y, 6));
       return sum("word", back(16), s0, back(7), s1);
     },
     round(input: { readonly state: State<W>; readonly k: W; readonly w: W }): State<W> {
@@ -114,10 +121,16 @@ export function sha512Core<W>(ops: Words<W>) {
         k,
         w,
       } = input;
-      const sigma1 = xor(rotate(e, 14), rotate(e, 18), rotate(e, 41));
+      const sigma1 =
+        bits === 32
+          ? xor(rotate(e, 6), rotate(e, 11), rotate(e, 25))
+          : xor(rotate(e, 14), rotate(e, 18), rotate(e, 41));
       const ch = xor(g, and(e, xor(f, g)));
       const t = sum("t", h, sigma1, ch, k, w);
-      const sigma0 = xor(rotate(a, 28), rotate(a, 34), rotate(a, 39));
+      const sigma0 =
+        bits === 32
+          ? xor(rotate(a, 2), rotate(a, 13), rotate(a, 22))
+          : xor(rotate(a, 28), rotate(a, 34), rotate(a, 39));
       const maj = xor(and(a, b), and(c, xor(a, b)));
       return [sum("nextA", t, sigma0, maj), a, b, c, sum("nextE", d, t), e, f, g];
     },
