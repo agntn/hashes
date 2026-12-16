@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { rolldown } from "vite/rolldown";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { wasm as blake2bWasm } from "../src/core/blake2b-generated.ts";
 
 const root = join(import.meta.dirname, "..");
 let packed = "";
@@ -107,14 +108,15 @@ describe("one byte function bundled with esbuild", () => {
     ["keccakF1600", 1, 8_000],
     ["shake256", 1, 9_000],
     ["ripemd160", 5, 5_000],
-    ["blake2b", 3, 8_000],
+    ["blake2b", 3, 10_400],
     /* CRC-32 carries every variant and the error a wrong one throws, whatever the value. */
     ["crc32", 0, 2_700],
     ["scrypt", 2, 8_500],
-    ["argon2id", 3, 12_100],
+    ["argon2id", 3, 14_500],
     ["bcrypt", 0, 4_000],
   ])("%s leaves the other algorithms out", async (name, tables, limit) => {
     const code = await bundle(name);
+    expect(code.includes(blake2bWasm)).toBe(name === "blake2b" || name === "argon2id");
     expect(code.match(/new (?:Int32|Uint32|Uint8)Array\(\[/g)?.length ?? 0).toBe(tables);
     // PBKDF2's digest list and the tool contract's argument descriptions.
     expect(["sha3-512", "case-insensitive"].filter((text) => code.includes(text))).toEqual([]);
