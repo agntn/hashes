@@ -109,7 +109,7 @@
   },
   "scripts": {
     "build": "obuild",
-    "generate:sha512": "node codegen/generate.ts",
+    "generate:hashes": "node codegen/generate.ts",
     "dev": "obuild --stub",
     "docs": "pnpm --filter docs dev",
     "docs:build": "pnpm --filter docs build",

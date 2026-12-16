@@ -103,9 +103,9 @@ describe("one byte function bundled with esbuild", () => {
     ["sha384", 3, 11_000],
     ["sha512", 3, 11_000],
     ["sha512Batch", 3, 16_000],
-    ["keccak256", 1, 6_000],
-    ["keccakF1600", 1, 6_000],
-    ["shake256", 1, 6_000],
+    ["keccak256", 1, 9_000],
+    ["keccakF1600", 1, 8_000],
+    ["shake256", 1, 9_000],
     ["ripemd160", 5, 5_000],
     ["blake2b", 3, 8_000],
     /* CRC-32 carries every variant and the error a wrong one throws, whatever the value. */
