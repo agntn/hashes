@@ -75,6 +75,27 @@ export class Sha256Hasher extends MerkleDamgard {
   }
 }
 
+class Sha256BlockHasher extends Sha256Hasher {
+  midstate(block: Uint8Array): Uint8Array {
+    this.compress(viewOf(block), 0);
+    const out = new Uint8Array(32);
+    wordsToBytes(this.state, out, 32, false);
+    return out;
+  }
+}
+
+/**
+ * Stop after the first SHA-256 block, before padding.
+ *
+ * @param block - Exactly 64 bytes.
+ * @returns {Uint8Array} Eight big-endian words in a fresh array.
+ */
+export function sha256Midstate(block: Uint8Array): Uint8Array {
+  assertBytes(block, "block");
+  if (block.length !== 64) throw new HashError(`block must be 64 bytes, not ${block.length}`);
+  return new Sha256BlockHasher().midstate(block);
+}
+
 /** SHA-224 initial value. */
 const IV224 = /* @__PURE__ */ new Int32Array([
   0xc1059ed8, 0x367cd507, 0x3070dd17, 0xf70e5939, 0xffc00b31, 0x68581511, 0x64f98fa7, 0xbefa4fa4,
