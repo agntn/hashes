@@ -1,5 +1,6 @@
 import { wordsToBytes, writeBitLength } from "./hasher.ts";
 import { compress, scalar, simd } from "./sha512-generated.ts";
+import { loadKernel } from "./wasm.ts";
 
 interface Kernel {
   readonly run: () => void;
@@ -11,21 +12,9 @@ interface Kernel {
 }
 
 function instantiate(encoded: string): Kernel | null {
-  if (typeof WebAssembly === "undefined" || typeof atob === "undefined") return null;
-  const probe = new Uint32Array(1);
-  probe[0] = 1;
-  if (new Uint8Array(probe.buffer)[0] !== 1) return null;
-  const binary = atob(encoded);
-  const code = new Uint8Array(binary.length);
-  for (let i = 0; i < code.length; i++) code[i] = binary.codePointAt(i)!;
-  let module;
-  try {
-    module = new WebAssembly.Module(code);
-  } catch (error) {
-    if (error instanceof WebAssembly.CompileError) return null;
-    throw error;
-  }
-  const { memory, compress: run } = new WebAssembly.Instance(module).exports as {
+  const kernel = loadKernel(encoded);
+  if (!kernel) return null;
+  const { memory, compress: run } = kernel as {
     memory: WebAssembly.Memory;
     compress: () => void;
   };
