@@ -492,6 +492,7 @@ describe("digests", () => {
       "adler32",
       "xxhash",
       "fnv1a",
+      "murmur",
       "scrypt",
       "pbkdf2",
       "hkdf",
@@ -2098,6 +2099,7 @@ describe("byte function subpaths", () => {
     ],
     adler32: ["adler32"],
     xxhash: ["XXHASH_BITS", "xxhash"],
+    murmur: ["MURMUR_VARIANTS", "murmur"],
     hmac: ["hkdf", "hkdfExpand", "hkdfExtract", "hmac", "pbkdf2"],
     evp: ["evpBytesToKey"],
     scrypt: ["scrypt"],
@@ -3104,6 +3106,8 @@ describe("identifyDigest", () => {
       ["haval", "length", "haval"],
       ["haval", "length", "haval"],
       ["haval", "length", "haval"],
+      ["murmur", "length", "murmur"],
+      ["murmur", "length", "murmur"],
       ["lm", "length", undefined],
       ["shake128", "length", "shake128"],
       ["shake256", "length", "shake256"],
@@ -3187,6 +3191,10 @@ describe("identifyDigest", () => {
         ["crc32", { variant: "iscsi" }],
         ["adler32", {}],
         ["xxhash", { bits: 32 }],
+        ["murmur", {}],
+        ["murmur", { variant: "1" }],
+        ["murmur", { variant: "2" }],
+        ["murmur", { variant: "2a" }],
       ],
     );
   });
@@ -3401,6 +3409,10 @@ describe("searchDigest", () => {
       "crc32 variant iscsi",
       "adler32",
       "xxhash bits 32",
+      "murmur",
+      "murmur variant 1",
+      "murmur variant 2",
+      "murmur variant 2a",
     ]);
     expect(
       searchDigest(bzip2.digest as Uint8Array, { words: ["abc"], algorithms: ["crc32"] }).recipe,

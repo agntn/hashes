@@ -49,6 +49,7 @@ export const builtinAlgorithms = [
   "adler32",
   "xxhash",
   "fnv1a",
+  "murmur",
   // Password/KDF
   "scrypt",
   "pbkdf2",

@@ -131,6 +131,11 @@ const PRESENTATION: Record<BuiltinAlgorithm, { icon: string; blurb: string; used
   adler32: { icon: "i-lucide-sigma", blurb: "Two sums mod 65521 that close a zlib stream" },
   xxhash: { icon: "i-lucide-gauge", blurb: "XXH64 or XXH32, for hash tables and nothing secret" },
   fnv1a: { icon: "i-lucide-binary", blurb: "XOR, multiply, repeat. 64 bits of it" },
+  murmur: {
+    icon: "i-lucide-split",
+    blurb: "32 bits by default. Need 128? Pick one of two",
+    usedBy: "Kafka, Guava",
+  },
   scrypt: { icon: "i-lucide-hourglass", blurb: "Slow on purpose and hungry for memory" },
   pbkdf2: { icon: "i-lucide-key-round", blurb: "HMAC a few hundred thousand times" },
   hkdf: { icon: "i-lucide-split", blurb: "One strong secret, as many keys as the protocol needs" },

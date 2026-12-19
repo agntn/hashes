@@ -14,6 +14,7 @@ export type { HkdfOptions } from "../algorithms/hkdf.ts";
 export type { Pbkdf2Options } from "../algorithms/pbkdf2.ts";
 export type { ScryptOptions } from "../algorithms/scrypt.ts";
 export type { XxhashOptions } from "../algorithms/xxhash.ts";
+export type { MurmurOptions } from "../algorithms/murmur.ts";
 export type { Crc32Options } from "../algorithms/crc32.ts";
 export type { Crc64Options } from "../algorithms/crc64.ts";
 export type { Crc24Options } from "../algorithms/crc24.ts";
@@ -86,6 +87,7 @@ export {
   sha512Batch,
 } from "./sha2.ts";
 export { XXHASH_BITS, xxhash, type XxhashBits } from "./xxhash.ts";
+export { MURMUR_VARIANTS, murmur, type MurmurParameters, type MurmurVariant } from "./murmur.ts";
 export { algorithms, create, has, register } from "./registry.ts";
 export { normalizeAlgorithmName, resolveAlgorithm } from "./resolve.ts";
 export { builtinAlgorithms, hashCategories, type BuiltinAlgorithm } from "./algorithms.ts";

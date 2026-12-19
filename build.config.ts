@@ -14,6 +14,7 @@ const byteEntries = [
   "crc",
   "adler32",
   "xxhash",
+  "murmur",
   "hmac",
   "evp",
   "scrypt",
@@ -26,7 +27,7 @@ const outDirs = new Set<string>();
 
 /** The small digests share one chunk, since every file Node loads costs more than its bytes. */
 const smallDigests =
-  /\/src\/core\/(?:errors|hasher|wasm|sha1|md5|sha2|ripemd160|hmac|evp|crc|adler32|xxhash|scrypt|bcrypt|pi)\.ts$/u;
+  /\/src\/core\/(?:errors|hasher|wasm|sha1|md5|sha2|ripemd160|hmac|evp|crc|adler32|seed|xxhash|murmur|scrypt|bcrypt|pi)\.ts$/u;
 
 export default defineBuildConfig({
   entries: [

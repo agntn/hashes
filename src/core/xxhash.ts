@@ -6,6 +6,7 @@
  */
 import { InvalidOptionError } from "./errors.ts";
 import { assertBytes } from "./hasher.ts";
+import { unsignedSeed } from "./seed.ts";
 
 const PRIME32_1 = 0x9e3779b1;
 const PRIME32_2 = 0x85ebca77;
@@ -82,7 +83,6 @@ function xxh32(data: Uint8Array, seed: number): Uint8Array {
   return digest;
 }
 
-const MASK64 = 0xffffffffffffffffn;
 const PRIME64_1_HIGH = 0x9e3779b1;
 const PRIME64_1_LOW = 0x85ebca87;
 const PRIME64_2_HIGH = 0xc2b2ae3d;
@@ -315,21 +315,6 @@ export const XXHASH_BITS = [32, 64] as const;
 export type XxhashBits = (typeof XXHASH_BITS)[number];
 
 /**
- * Reads a seed as an unsigned integer of `bits` bits.
- *
- * @param seed - The seed as passed.
- * @param bits - 32 or 64.
- * @returns {bigint} The seed.
- */
-function seedOf(seed: unknown, bits: XxhashBits): bigint {
-  const value = typeof seed === "number" && Number.isSafeInteger(seed) ? BigInt(seed) : seed;
-  if (typeof value !== "bigint" || value < 0n || value > (bits === 32 ? 0xffffffffn : MASK64)) {
-    throw new InvalidOptionError("seed", seed, `must be an integer from 0 to 2^${bits}-1`);
-  }
-  return value;
-}
-
-/**
  * Computes xxHash: XXH64 by default, XXH32 with `bits` 32.
  *
  * @param data - Bytes to hash.
@@ -346,6 +331,6 @@ export function xxhash(
   if (bits !== 32 && bits !== 64) {
     throw new InvalidOptionError("bits", bits, `use one of ${XXHASH_BITS.join(", ")}`);
   }
-  const value = seedOf(seed, bits);
+  const value = unsignedSeed(seed, bits);
   return bits === 32 ? xxh32(data, Number(value)) : xxh64(data, value);
 }
