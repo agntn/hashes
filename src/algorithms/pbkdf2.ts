@@ -6,8 +6,10 @@ import {
 } from "../core/digest.ts";
 import { InvalidOptionError } from "../core/errors.ts";
 import type { BlockHash } from "../core/block-hash.ts";
+import { assertBytes } from "../core/hasher.ts";
 import { pbkdf2 } from "../core/hmac.ts";
 import { Kdf, type Derivation } from "../core/kdf.ts";
+import { derive512 } from "../core/pbkdf2-sha512.ts";
 import type { HashOptions } from "../core/types.ts";
 import { Sha256 } from "./sha256.ts";
 import { Sha3_256 } from "./sha3-256.ts";
@@ -117,8 +119,12 @@ export class Pbkdf2 extends Kdf<Pbkdf2Options> {
   protected derive(bytes: Uint8Array, options?: Readonly<Pbkdf2Options>): Derivation {
     const { iterations, digest, hash, keyLength } = parameters(options);
     const salt = resolveSalt(options);
+    assertBytes(bytes, "password");
     return {
-      digest: pbkdf2(() => hash.hasher(), bytes, salt, iterations, keyLength),
+      digest:
+        (digest === "sha512" && iterations > 1
+          ? derive512({ iterations, keyLength }, { password: bytes, salt })?.[0]
+          : undefined) ?? pbkdf2(() => hash.hasher(), bytes, salt, iterations, keyLength),
       reported: { iterations, digest, keyLength, salt: salt.toHex() },
     };
   }
