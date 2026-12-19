@@ -16,7 +16,7 @@ interface KeyedHmac {
  * @param key - The HMAC key.
  * @returns {KeyedHmac} The two keyed states.
  */
-function keyHmac(create: () => Hasher, key: Uint8Array): KeyedHmac {
+export function keyHmac(create: () => Hasher, key: Uint8Array): KeyedHmac {
   const inner = createHasher(create);
   const block = new Uint8Array(inner.blockLength);
   block.set(key.length > block.length ? createHasher(create).update(key).digest() : key);

@@ -4,6 +4,7 @@ import { loadKernel } from "./wasm.ts";
 
 interface Kernel {
   readonly run: () => void;
+  readonly iterate: (remaining: number) => void;
   readonly state: Int32Array;
   readonly other: Int32Array;
   readonly bytes: Uint8Array;
@@ -14,7 +15,12 @@ interface Kernel {
 function instantiate(encoded: string): Kernel | null {
   const kernel = loadKernel(encoded);
   if (!kernel) return null;
-  const { memory, compress: run } = kernel as {
+  const {
+    memory,
+    compress: run,
+    iterate,
+  } = kernel as {
+    iterate: (remaining: number) => void;
     memory: WebAssembly.Memory;
     compress: () => void;
   };
@@ -22,6 +28,7 @@ function instantiate(encoded: string): Kernel | null {
   const bytes = new Uint8Array(buffer);
   return {
     run,
+    iterate,
     state: new Int32Array(buffer, 0, 16),
     other: new Int32Array(buffer, 64, 16),
     bytes,
@@ -52,6 +59,19 @@ export function compress512(state: Int32Array, view: DataView, offset: number): 
   run();
   state.set(scratch);
   bytes.fill(0, 0, 1024);
+}
+
+/**
+ * @param pair - Two independent chains.
+ * @returns {Kernel | null} The matching kernel, if the host accepts it.
+ */
+export function iterationKernel(pair: boolean) {
+  if (pair) {
+    if (paired === undefined) paired = instantiate(simd);
+    return paired;
+  }
+  if (single === undefined) single = instantiate(scalar);
+  return single;
 }
 
 function blockCount(length: number): number {

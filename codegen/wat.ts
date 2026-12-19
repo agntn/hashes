@@ -28,6 +28,43 @@ function roundConstants(words: readonly string[]) {
 /** SIMD doubles the schedule stride, not the input stride. */
 const packedOffset = "(i32.shr_u (local.get $p) (i32.const 1))";
 
+function iterations(mode: keyof typeof modes) {
+  if (mode === "sha256") return "";
+  const simd = mode === "simd";
+  const size = simd ? 128 : 64;
+  const word = simd ? "v128" : "i64";
+  const step = simd ? 16 : 8;
+  const input = simd
+    ? `(i8x16.shuffle 3 2 1 0 7 6 5 4 11 10 9 8 15 14 13 12 (v128.load (local.get $i)) (v128.load (local.get $i)))`
+    : `(i32.or
+        (i32.and (i32.rotr (i32.load (local.get $i)) (i32.const 8)) (i32.const 0xff00ff00))
+        (i32.and (i32.rotl (i32.load (local.get $i)) (i32.const 8)) (i32.const 0x00ff00ff)))`;
+  const width = simd ? 16 : 4;
+  return `(func $next (param $pad i32)
+    (local $i i32)
+    (loop $copy
+      (${simd ? "v128" : "i32"}.store offset=128 (i32.add (local.get $i) (i32.and (local.get $i) (i32.const 64))) ${input})
+      (local.set $i (i32.add (local.get $i) (i32.const ${width})))
+      (br_if $copy (i32.lt_u (local.get $i) (i32.const ${size}))))
+    (memory.copy (i32.const 0) (local.get $pad) (i32.const ${size}))
+    (call $compress))
+  (func (export "iterate") (param $remaining i32)
+    (local $i i32)
+    (memory.copy (i32.const 2560) (i32.const 0) (i32.const ${size}))
+    (block $done (loop $chain
+      (br_if $done (i32.eqz (local.get $remaining)))
+      (call $next (i32.const 2304))
+      (call $next (i32.const 2432))
+      (local.set $i (i32.const 0))
+      (loop $xor
+        (${word}.store offset=2560 (local.get $i) (${word}.xor
+          (${word}.load offset=2560 (local.get $i)) (${word}.load (local.get $i))))
+        (local.set $i (i32.add (local.get $i) (i32.const ${step})))
+        (br_if $xor (i32.lt_u (local.get $i) (i32.const ${size}))))
+      (local.set $remaining (i32.sub (local.get $remaining) (i32.const 1)))
+      (br $chain))))`;
+}
+
 /** SHA-256 takes the high halves of the first 64 constants. */
 const modes = {
   sha256: {
@@ -157,7 +194,8 @@ export function wat(mode: keyof typeof modes): string {
   (memory (export "memory") 1 1)
   (data (i32.const ${constantsBase}) "${roundConstants(words)}")
   ${halves}
-  (func (export "compress")
+  ${iterations(mode)}
+  (func $compress (export "compress")
     (local $p i32) (local $x ${type}) (local $t ${type})
     ${locals.join("\n    ")}
     (loop $input
