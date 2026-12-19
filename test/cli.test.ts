@@ -664,6 +664,9 @@ describe("hashes CLI", () => {
   });
 
   it("passes every advertised option as a flag and refuses one the algorithm lacks", () => {
+    expect(run(["murmur", "abc", "--variant", "2", "--seed", "2538058380"]).stdout).toBe(
+      "1c94221b\n",
+    );
     expect(run(["xxhash", "abc", "--seed", "1"]).stdout).toBe("bea9ca8199328908\n");
     // Reference: Python xxhash.xxh64(b"abc", seed=2**64 - 1).
     expect(run(["xxhash", "abc", "--seed", "18446744073709551615"]).stdout).toBe(

@@ -955,6 +955,11 @@ describe("hashes MCP server", () => {
       input: "abc",
       parameters: { seed: 1 },
     });
+    const kafka = await call("hashes_compute", {
+      algorithm: "murmur",
+      input: "abc",
+      parameters: { variant: "2", seed: 2538058380 },
+    });
     const scrypt = await call("hashes_compute", {
       algorithm: "scrypt",
       input: "pw",
@@ -963,6 +968,7 @@ describe("hashes MCP server", () => {
     });
 
     expect(seeded.text).toBe("bea9ca8199328908\nxxhash, hex, 8 bytes, seed 1");
+    expect(kafka.text).toBe("1c94221b\nmurmur, hex, 4 bytes, variant 2, seed 2538058380");
     expect(scrypt.text.split("\n")[0]).toBe(
       scryptSync("pw", Buffer.from("00112233", "hex"), 16, { N: 1024, r: 1, p: 1 }).toString("hex"),
     );
@@ -1554,6 +1560,8 @@ describe("hashes MCP server", () => {
         "haval: HAVAL, computable",
         "haval: HAVAL (passes 4), computable, passes 4",
         "haval: HAVAL (passes 5), computable, passes 5",
+        "murmur: MurmurHash (variant 3-x86-128), computable, variant 3-x86-128",
+        "murmur: MurmurHash (variant 3-x64-128), computable, variant 3-x64-128",
         "lm: LM, not in this package",
         "shake128: SHAKE128 (outputLength 16), computable, outputLength 16",
         "shake256: SHAKE256 (outputLength 16), computable, outputLength 16",

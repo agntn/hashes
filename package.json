@@ -83,6 +83,10 @@
       "types": "./dist/xxhash.d.mts",
       "import": "./dist/xxhash.mjs"
     },
+    "./murmur": {
+      "types": "./dist/murmur.d.mts",
+      "import": "./dist/murmur.mjs"
+    },
     "./hmac": {
       "types": "./dist/hmac.d.mts",
       "import": "./dist/hmac.mjs"

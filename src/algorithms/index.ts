@@ -24,6 +24,7 @@ import { Keccak256 } from "./keccak256.ts";
 import { Md2 } from "./md2.ts";
 import { Md4 } from "./md4.ts";
 import { Md5 } from "./md5.ts";
+import { Murmur } from "./murmur.ts";
 import { Ntlm } from "./ntlm.ts";
 import { Pbkdf2 } from "./pbkdf2.ts";
 import { Ripemd128 } from "./ripemd128.ts";
@@ -93,6 +94,7 @@ export const builtins: readonly HashConstructor[] = [
   Adler32,
   Xxhash,
   Fnv1a,
+  Murmur,
   Scrypt,
   Pbkdf2,
   Hkdf,
@@ -125,6 +127,7 @@ export {
   Md2,
   Md4,
   Md5,
+  Murmur,
   Ntlm,
   Pbkdf2,
   Ripemd128,

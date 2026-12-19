@@ -176,6 +176,7 @@ describe("one byte function subpath in plain Node", () => {
     ["crc", []],
     ["adler32", []],
     ["xxhash", []],
+    ["murmur", []],
     ["hmac", []],
     ["evp", []],
     ["scrypt", []],

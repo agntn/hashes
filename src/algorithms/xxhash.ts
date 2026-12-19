@@ -1,6 +1,6 @@
 /** xxHash with a seed: XXH64, or XXH32 with `bits: 32`. The byte function lives in `src/core/xxhash.ts`. */
-import { InvalidOptionError } from "../core/errors.ts";
 import { FixedHash } from "../core/fixed-hash.ts";
+import { parseSeed } from "../core/seed.ts";
 import type { HashOptions } from "../core/types.ts";
 import { XXHASH_BITS, xxhash, type XxhashBits } from "../core/xxhash.ts";
 
@@ -10,23 +10,6 @@ export interface XxhashOptions extends HashOptions {
   bits?: XxhashBits;
   /** Unsigned seed of `bits` bits. Default: 0. */
   seed?: number | bigint | string;
-}
-
-/**
- * Reads the seed option as an unsigned integer.
- *
- * @param seed - Seed as given.
- * @returns {bigint} The seed; `xxhash` checks it against the width.
- */
-function seedValue(seed: number | bigint | string | undefined): bigint {
-  const exact = typeof seed === "string" && /^\d+$/.test(seed);
-  const value =
-    (typeof seed === "number" && Number.isSafeInteger(seed)) || exact ? BigInt(seed) : seed;
-  if (value === undefined) return 0n;
-  if (typeof value !== "bigint") {
-    throw new InvalidOptionError("seed", seed, "must be a non-negative integer");
-  }
-  return value;
 }
 
 export class Xxhash extends FixedHash<XxhashOptions> {
@@ -66,7 +49,7 @@ export class Xxhash extends FixedHash<XxhashOptions> {
    * @returns {Uint8Array} The hash, big-endian.
    */
   protected digest(bytes: Uint8Array, options?: Readonly<XxhashOptions>): Uint8Array {
-    return xxhash(bytes, options?.bits, seedValue(options?.seed));
+    return xxhash(bytes, options?.bits, parseSeed(options?.seed));
   }
 
   /**
