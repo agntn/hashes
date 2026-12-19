@@ -20,7 +20,7 @@ describe("PBKDF2-HMAC-SHA512", () => {
   const a = { password: input(129, 2), salt: input(0, 0) };
   const b = { password: input(128, 3), salt: input(108, 5) };
   it("hands WASM the remaining iterations unless the caller supplied a factory", () => {
-    const run = vi.spyOn(iterationKernel(false)!, "iterate");
+    const run = vi.spyOn(iterationKernel(true)!, "iterate");
     try {
       const expected = pbkdf2Sync(a.password, a.salt, 17, 65, "sha512").toString("hex");
       const custom = pbkdf2(() => new Sha512Hasher(), a.password, a.salt, 17, 65);
@@ -28,35 +28,49 @@ describe("PBKDF2-HMAC-SHA512", () => {
       expect(run).not.toHaveBeenCalled();
       const options = { iterations: 17, keyLength: 65, salt: "" };
       expect(new Pbkdf2().hash(a.password, options).digest).toBe(expected);
-      expect(run.mock.calls).toEqual([[16], [16]]);
+      expect(run.mock.calls).toEqual([[16]]);
     } finally {
       run.mockRestore();
     }
   });
-  it.each([63, 64, 65])("keeps the right %i bytes across blocks and lanes", (keyLength) => {
-    const options = { iterations: 7, keyLength };
-    for (const pair of [
-      [a, b],
-      [b, a],
-      [a, { ...b, salt: a.salt }],
-      [a, { ...a, salt: b.salt }],
-    ] as const) {
-      const expected = pair.map(
-        ({ password, salt }) =>
-          new Uint8Array(pbkdf2Sync(password, salt, options.iterations, keyLength, "sha512")),
+  it("rejects a number even without recording", () => {
+    vi.stubEnv("HASHES_RECORD", "0");
+    try {
+      const bad = 123 as unknown as Uint8Array;
+      expect(() => new Pbkdf2().hash(bad, { salt: "", iterations: 2 })).toThrow(
+        "password must be a Uint8Array",
       );
-      expect(derive512(options, ...pair)).toEqual(expected);
-      expect(derive512(options, pair[0])).toEqual([expected[0]]);
-      expect(
-        new Pbkdf2().hash(pair[0].password, { ...options, salt: pair[0].salt.toHex() }).digest,
-      ).toBe(expected[0]!.toHex());
-    }
-    for (const pair of [false, true]) {
-      const { bytes } = iterationKernel(pair)!;
-      expect(bytes.subarray(0, pair ? 1664 : 1024).some(Boolean)).toBe(false);
-      expect(bytes.subarray(2304, 2688).some(Boolean)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
+  it.each([63, 64, 65, 129, 193])(
+    "keeps the right %i bytes across blocks and lanes",
+    (keyLength) => {
+      const options = { iterations: 7, keyLength };
+      for (const pair of [
+        [a, b],
+        [b, a],
+        [a, { ...b, salt: a.salt }],
+        [a, { ...a, salt: b.salt }],
+      ] as const) {
+        const expected = pair.map(
+          ({ password, salt }) =>
+            new Uint8Array(pbkdf2Sync(password, salt, options.iterations, keyLength, "sha512")),
+        );
+        expect(derive512(options, ...pair)).toEqual(expected);
+        expect(derive512(options, pair[0])).toEqual([expected[0]]);
+        expect(
+          new Pbkdf2().hash(pair[0].password, { ...options, salt: pair[0].salt.toHex() }).digest,
+        ).toBe(expected[0]!.toHex());
+      }
+      for (const pair of [false, true]) {
+        const { bytes } = iterationKernel(pair)!;
+        expect(bytes.subarray(0, pair ? 1664 : 1024).some(Boolean)).toBe(false);
+        expect(bytes.subarray(2304, 2688).some(Boolean)).toBe(false);
+      }
+    },
+  );
 });
 
 describe("sha512Batch", () => {

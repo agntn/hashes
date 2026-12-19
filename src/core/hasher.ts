@@ -194,7 +194,7 @@ export abstract class MerkleDamgard extends Hasher {
   /** Byte order of the words, the length and the digest. */
   readonly littleEndian: boolean;
   /** The partial block not compressed yet. */
-  private readonly buffer: Uint8Array;
+  protected readonly buffer: Uint8Array;
   /** A view over the buffer, made at its third block: a view moves 64 bytes off the V8 heap. */
   private bufferView: DataView | undefined;
   /** Blocks compressed from the buffer through the scratch view. */
