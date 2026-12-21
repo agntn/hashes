@@ -1,6 +1,6 @@
 /** OpenSSL's EVP_BytesToKey, behind `openssl enc` without `-pbkdf2` and CryptoJS's EvpKDF. */
 import { InvalidOptionError } from "./errors.ts";
-import { type Hasher, assertBytes, createHasher } from "./hasher.ts";
+import { type Hasher, assertBytes, assertParameterObject, createHasher } from "./hasher.ts";
 
 /** Salt, cost and output of one EVP_BytesToKey call. */
 export interface EvpBytesToKeyParameters {
@@ -26,6 +26,7 @@ export function evpBytesToKey(
   password: Uint8Array,
   parameters: Readonly<EvpBytesToKeyParameters>,
 ): Uint8Array {
+  assertParameterObject(parameters);
   const { salt, iterations, length } = parameters;
   assertBytes(password, "password");
   assertBytes(salt, "salt");

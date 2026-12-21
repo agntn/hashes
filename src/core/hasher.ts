@@ -74,6 +74,18 @@ export function assertBytes(value: unknown, name: string): asserts value is Uint
 }
 
 /**
+ * Throws unless a byte function got an object of parameters. Plain JavaScript can leave it out or
+ * still pass them one by one.
+ *
+ * @param value - The parameters as passed.
+ */
+export function assertParameterObject(value: unknown): asserts value is object {
+  if (typeof value !== "object" || value === null) {
+    throw new InvalidOptionError("parameters", value, "must be an object");
+  }
+}
+
+/**
  * Calls a hasher factory and throws unless it gave a hasher. Plain JavaScript can pass the
  * registry's `create(name)`, whose `Hash` would otherwise fail deep inside the KDF.
  *

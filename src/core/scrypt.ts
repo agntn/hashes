@@ -1,6 +1,6 @@
 /** scrypt (RFC 7914): PBKDF2-HMAC-SHA256 around ROMix, whose BlockMix runs Salsa20/8. */
 import { InvalidOptionError } from "./errors.ts";
-import { assertBytes } from "./hasher.ts";
+import { assertBytes, assertParameterObject } from "./hasher.ts";
 import { pbkdf2 } from "./hmac.ts";
 import { Sha256Hasher } from "./sha2.ts";
 
@@ -216,6 +216,7 @@ export function scrypt(
   salt: Uint8Array,
   parameters: Readonly<ScryptParameters>,
 ): Uint8Array {
+  assertParameterObject(parameters);
   const { N, r, p, keyLength } = parameters;
   assertBytes(password, "password");
   assertBytes(salt, "salt");

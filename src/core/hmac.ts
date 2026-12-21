@@ -1,6 +1,6 @@
 /** HMAC (RFC 2104) over any `Hasher`, and PBKDF2 (RFC 8018) and HKDF (RFC 5869) over HMAC. */
 import { InvalidOptionError } from "./errors.ts";
-import { type Hasher, assertBytes, createHasher } from "./hasher.ts";
+import { type Hasher, assertBytes, assertParameterObject, createHasher } from "./hasher.ts";
 
 /** A hash keyed for HMAC: the inner and outer states after their one padded key block each. */
 interface KeyedHmac {
@@ -66,6 +66,7 @@ export function pbkdf2(
   password: Uint8Array,
   parameters: Readonly<Pbkdf2Parameters>,
 ): Uint8Array {
+  assertParameterObject(parameters);
   const { salt, iterations, keyLength } = parameters;
   assertBytes(password, "password");
   assertBytes(salt, "salt");
@@ -143,6 +144,7 @@ export function hkdfExpand(
   prk: Uint8Array,
   parameters: Readonly<HkdfExpandParameters>,
 ): Uint8Array {
+  assertParameterObject(parameters);
   const { info, keyLength } = parameters;
   assertBytes(prk, "prk");
   assertBytes(info, "info");
@@ -180,5 +182,6 @@ export function hkdf(
   ikm: Uint8Array,
   parameters: Readonly<HkdfParameters>,
 ): Uint8Array {
+  assertParameterObject(parameters);
   return hkdfExpand(create, hkdfExtract(create, parameters.salt, ikm), parameters);
 }

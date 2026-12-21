@@ -111,7 +111,7 @@ describe("one byte function bundled with esbuild", () => {
     ["blake2b", 3, 10_400],
     /* CRC-32 carries every variant and the error a wrong one throws, whatever the value. */
     ["crc32", 0, 2_700],
-    ["scrypt", 2, 8_500],
+    ["scrypt", 2, 8_600],
     ["argon2id", 3, 14_500],
     ["bcrypt", 0, 4_000],
   ])("%s leaves the other algorithms out", async (name, tables, limit) => {

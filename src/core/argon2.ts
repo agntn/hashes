@@ -1,7 +1,7 @@
 /** Argon2 (RFC 9106), version 0x13: Argon2d, Argon2i and Argon2id over BLAKE2b. */
 import { Blake2bHasher } from "./blake2b.ts";
 import { InvalidOptionError } from "./errors.ts";
-import { assertBytes } from "./hasher.ts";
+import { assertBytes, assertParameterObject } from "./hasher.ts";
 
 /** Cost and output of one Argon2 call. */
 export interface Argon2Parameters {
@@ -36,9 +36,7 @@ const MAX_UINT32 = 0xffff_ffff;
  * @param parameters - Cost, output and the optional inputs.
  */
 function assertParameters(parameters: Readonly<Argon2Parameters>): void {
-  if (typeof parameters !== "object" || parameters === null) {
-    throw new InvalidOptionError("parameters", parameters, "must be an object");
-  }
+  assertParameterObject(parameters);
   const { memory, parallelism } = parameters;
   for (const [name, floor, ceiling] of BOUNDS) {
     const value = parameters[name];
@@ -210,20 +208,24 @@ function mix(v: Uint32Array, at: number): void {
 }
 
 /**
+ * R = X ^ Y, what G starts from.
+ *
+ * @param r - Where R goes.
+ * @param x - The block X.
+ * @param y - The block Y.
+ */
+function xorBlocks(r: Uint32Array, x: Uint32Array, y: Uint32Array): void {
+  for (let k = 0; k < BLOCK_WORDS; k++) r[k] = x[k]! ^ y[k]!;
+}
+
+/**
  * G: P over the rows, then the columns, of R = X ^ Y, XORed back with R. The result keeps what
  * `out` held, as every pass after the first asks; the first writes over zeros.
  *
- * @param inputs - The blocks X and Y.
- * @param out - Output block, which may share memory with neither input.
- * @param r - 256 words of scratch.
+ * @param r - R, which P then overwrites.
+ * @param out - Output block.
  */
-function compress(
-  inputs: readonly [x: Uint32Array, y: Uint32Array],
-  out: Uint32Array,
-  r: Uint32Array,
-): void {
-  const [x, y] = inputs;
-  for (let k = 0; k < BLOCK_WORDS; k++) r[k] = x[k]! ^ y[k]!;
+function compress(r: Uint32Array, out: Uint32Array): void {
   for (let k = 0; k < BLOCK_WORDS; k++) out[k] = out[k]! ^ r[k]!;
   for (let at = 0; at < MIXES.length; at += 4) mix(r, at);
   for (let k = 0; k < BLOCK_WORDS; k++) out[k] = out[k]! ^ r[k]!;
@@ -242,8 +244,6 @@ interface Matrix {
   readonly input: Uint32Array;
   readonly address: Uint32Array;
   readonly scratch: Uint32Array;
-  /** An all-zero block, the first input of G in the address generator. */
-  readonly zero: Uint32Array;
 }
 
 /** What one call hashes, and with which variant. */
@@ -312,13 +312,14 @@ function fillFirstBlocks(matrix: Readonly<Matrix>, seed: Uint8Array): void {
  * @param matrix - The memory, whose `address` block gets the pairs.
  */
 function nextAddresses(matrix: Readonly<Matrix>): void {
-  const { input, address, scratch, zero } = matrix;
+  const { input, address, scratch } = matrix;
   input[12] = (input[12]! + 1) >>> 0;
-  address.fill(0);
-  compress([zero, input], address, scratch);
-  const once = address.slice();
-  address.fill(0);
-  compress([zero, once], address, scratch);
+  /* X is a zero block both times, which leaves R equal to Y. */
+  for (const y of [input, address]) {
+    scratch.set(y);
+    address.fill(0);
+    compress(scratch, address);
+  }
 }
 
 /**
@@ -410,7 +411,7 @@ function block(blocks: Uint32Array, index: number): Uint32Array {
  */
 function fillSegment(matrix: Readonly<Matrix>, segment: Segment): void {
   const { pass, slice, lane } = segment;
-  const { segmentLength, laneLength, blocks } = matrix;
+  const { segmentLength, laneLength, blocks, scratch } = matrix;
   const independent = startAddresses(matrix, segment);
   const start = pass === 0 && slice === 0 ? 2 : 0;
   for (let index = start; index < segmentLength; index++) {
@@ -420,11 +421,8 @@ function fillSegment(matrix: Readonly<Matrix>, segment: Segment): void {
     if (independent && index % 128 === 0 && index > start) nextAddresses(matrix);
     const position = { pass, slice, lane, index };
     const reference = referenceBlock(matrix, position, independent ? -1 : previous);
-    compress(
-      [block(blocks, previous), block(blocks, reference)],
-      block(blocks, current),
-      matrix.scratch,
-    );
+    xorBlocks(scratch, block(blocks, previous), block(blocks, reference));
+    compress(scratch, block(blocks, current));
   }
 }
 
@@ -456,7 +454,6 @@ function argon2(inputs: Inputs, parameters: Readonly<Argon2Parameters>): Uint8Ar
     input: new Uint32Array(BLOCK_WORDS),
     address: new Uint32Array(BLOCK_WORDS),
     scratch: new Uint32Array(BLOCK_WORDS),
-    zero: new Uint32Array(BLOCK_WORDS),
   };
   fillFirstBlocks(matrix, firstHash(inputs, parameters));
   for (let pass = 0; pass < iterations; pass++) {

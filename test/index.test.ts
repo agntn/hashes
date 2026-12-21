@@ -1680,6 +1680,24 @@ describe("byte functions", () => {
     ).toThrow(new HashError("salt must be a Uint8Array, not string"));
   });
 
+  it("refuse KDF parameters that are not an object, such as costs passed one by one", () => {
+    const bytes = new Uint8Array(8);
+    const sha256Hasher = () => new Sha256Hasher();
+    for (const value of [undefined, null, 1024]) {
+      const loose = value as never;
+      for (const derive of [
+        () => scrypt(bytes, bytes, loose),
+        () => pbkdf2(sha256Hasher, bytes, loose),
+        () => hkdf(sha256Hasher, bytes, loose),
+        () => hkdfExpand(sha256Hasher, new Uint8Array(32), loose),
+        () => evpBytesToKey(sha256Hasher, bytes, loose),
+        () => argon2id(bytes, bytes, loose),
+      ]) {
+        expect(derive).toThrow(new InvalidOptionError("parameters", value, "must be an object"));
+      }
+    }
+  });
+
   it("refuse a factory that gives no hasher before the first block", () => {
     const bytes = new Uint8Array(1);
     const pbkdf2Parameters = { salt: bytes, iterations: 1, keyLength: 32 };
