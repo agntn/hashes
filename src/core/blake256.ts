@@ -15,10 +15,11 @@ const INITIAL = /* @__PURE__ */ new Uint32Array([
  *
  * @param h - Hash value, updated in place.
  * @param m - The block's sixteen big-endian words.
- * @param low - Low 32 bits of the message bits hashed through this block.
- * @param high - High 32 bits of the same count.
+ * @param counted - Message bits hashed through this block.
  */
-function compress(h: Uint32Array, m: Uint32Array, low: number, high: number): void {
+function compress(h: Uint32Array, m: Uint32Array, counted: number): void {
+  const low = counted >>> 0;
+  const high = Math.floor(counted / 0x1_0000_0000);
   const m0 = m[0]!;
   const m1 = m[1]!;
   const m2 = m[2]!;
@@ -1443,7 +1444,7 @@ export function blake256(message: Uint8Array): Uint8Array {
   for (let offset = 0; offset < padded.length; offset += 64) {
     for (let word = 0; word < 16; word++) words[word] = view.getUint32(offset + word * 4);
     const counted = offset < message.length ? Math.min(offset + 64, message.length) * 8 : 0;
-    compress(state, words, counted >>> 0, Math.floor(counted / 0x1_0000_0000));
+    compress(state, words, counted);
   }
 
   const digest = new Uint8Array(32);

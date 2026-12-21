@@ -1,1 +1,1 @@
-export { scrypt } from "./core/scrypt.ts";
+export { scrypt, type ScryptParameters } from "./core/scrypt.ts";

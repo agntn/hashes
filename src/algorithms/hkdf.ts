@@ -83,7 +83,11 @@ export class Hkdf extends Kdf<HkdfOptions> {
   protected derive(bytes: Uint8Array, options?: Readonly<HkdfOptions>): Derivation {
     const { digest, hash, keyLength, salt, info } = parameters(options);
     return {
-      digest: hkdf(() => hash.hasher(), bytes, salt ?? new Uint8Array(0), info, keyLength),
+      digest: hkdf(() => hash.hasher(), bytes, {
+        salt: salt ?? new Uint8Array(0),
+        info,
+        keyLength,
+      }),
       reported: {
         digest,
         keyLength,

@@ -94,7 +94,8 @@ export function blake2b() {
   return {
     typescript: `export const IV=/* @__PURE__ */ new Uint32Array([${halves.join(",")}]);
     const schedule=/* @__PURE__ */ new Uint8Array([${schedule.map((i) => 2 * i).join(",")}]);
-    export function compressTS(h:Int32Array,m:Int32Array,counter:number,last:boolean):void {
+    export function compressTS(h:Int32Array,m:Int32Array,progress:Readonly<{counter:number;last:boolean}>):void {
+      const {counter,last}=progress;
       ${initial.join("\n")}
       l12 ^= counter; h12 ^= Math.floor(counter / 0x1_0000_0000);
       if(last){l14=~l14; h14=~h14;}

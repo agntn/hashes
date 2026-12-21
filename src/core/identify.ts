@@ -109,16 +109,15 @@ function readArgon2(match: Match): FormatReading {
  *
  * @param digest - The hash PBKDF2 ran HMAC over.
  * @param iterations - Its iteration count.
- * @param salt - The salt's bytes.
- * @param hash - The derived key.
+ * @param bytes - The salt and the derived key.
  * @returns {FormatReading} The call that recomputes it.
  */
 function pbkdf2Reading(
   digest: string,
   iterations: string,
-  salt: Uint8Array,
-  hash: Uint8Array,
+  bytes: Readonly<{ salt: Uint8Array; hash: Uint8Array }>,
 ): FormatReading {
+  const { salt, hash } = bytes;
   const digests = kdfDigests();
   if (!digests.split(", ").includes(digest)) {
     return { note: `over ${digest}, while pbkdf2 here takes ${digests}` };
@@ -140,7 +139,7 @@ function pbkdf2Reading(
  */
 function readPasslibPbkdf2(digest: string, match: Match): FormatReading {
   const [, iterations, salt, hash] = match;
-  return pbkdf2Reading(digest, iterations!, base64(salt!), base64(hash!));
+  return pbkdf2Reading(digest, iterations!, { salt: base64(salt!), hash: base64(hash!) });
 }
 
 /**
@@ -151,7 +150,10 @@ function readPasslibPbkdf2(digest: string, match: Match): FormatReading {
  */
 function readDjangoPbkdf2(match: Match): FormatReading {
   const [, digest, iterations, salt, hash] = match;
-  return pbkdf2Reading(digest!, iterations!, new TextEncoder().encode(salt), base64(hash!));
+  return pbkdf2Reading(digest!, iterations!, {
+    salt: new TextEncoder().encode(salt),
+    hash: base64(hash!),
+  });
 }
 
 /**

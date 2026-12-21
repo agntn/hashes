@@ -133,41 +133,37 @@ function nameOf(value: unknown): string {
 }
 
 /**
- * Writes the leading bytes of a state held as 32-bit words.
+ * Writes the leading bytes of a state held as 32-bit words, the low byte of each word first.
  *
  * @param words - The state.
  * @param out - Receives `length` bytes from index 0.
  * @param length - Bytes to write.
- * @param littleEndian - Byte order of each word.
  */
-export function wordsToBytes(
-  words: Int32Array,
-  out: Uint8Array,
-  length: number,
-  littleEndian: boolean,
-): void {
-  if (littleEndian) {
-    for (let i = 0; i < length; i++) out[i] = words[i >> 2]! >>> ((i & 3) << 3);
-  } else {
-    for (let i = 0; i < length; i++) out[i] = words[i >> 2]! >>> (24 - ((i & 3) << 3));
-  }
+export function littleEndianBytes(words: Int32Array, out: Uint8Array, length: number): void {
+  for (let i = 0; i < length; i++) out[i] = words[i >> 2]! >>> ((i & 3) << 3);
 }
 
 /**
- * Writes a byte count as the 64-bit bit length that ends the padding, in the last 8 bytes before
- * `end`. A wider length field only ever holds zeros above them here.
+ * Writes the leading bytes of a state held as 32-bit words, the high byte of each word first.
+ *
+ * @param words - The state.
+ * @param out - Receives `length` bytes from index 0.
+ * @param length - Bytes to write.
+ */
+export function bigEndianBytes(words: Int32Array, out: Uint8Array, length: number): void {
+  for (let i = 0; i < length; i++) out[i] = words[i >> 2]! >>> (24 - ((i & 3) << 3));
+}
+
+/**
+ * Writes a byte count as the 64-bit bit length that ends the padding, in the last 8 bytes of the
+ * view. A wider length field only ever holds zeros above them here.
  *
  * @param view - The block or padding being written.
- * @param end - Where the length field ends.
  * @param length - Bytes hashed.
  * @param littleEndian - Byte order of the field.
  */
-export function writeBitLength(
-  view: DataView,
-  end: number,
-  length: number,
-  littleEndian: boolean,
-): void {
+export function writeBitLength(view: DataView, length: number, littleEndian: boolean): void {
+  const end = view.byteLength;
   const high = Math.floor(length / 0x2000_0000);
   const low = (length % 0x2000_0000) * 8;
   view.setUint32(end - 8, littleEndian ? low : high, littleEndian);
@@ -246,7 +242,7 @@ export abstract class MerkleDamgard extends Hasher {
       slot.bytes.set(buffer);
       view = slot.view;
     }
-    if (length !== undefined) writeBitLength(view, buffer.length, length, this.littleEndian);
+    if (length !== undefined) writeBitLength(view, length, this.littleEndian);
     this.compress(view, 0);
     if (slot !== undefined) {
       slot.bytes.fill(0);
@@ -299,7 +295,8 @@ export abstract class MerkleDamgard extends Hasher {
     while (position < block - 8) buffer[position++] = 0;
     this.position = position;
     this.compressBuffer(length);
-    wordsToBytes(state, out, this.outputLength, littleEndian);
+    const write = littleEndian ? littleEndianBytes : bigEndianBytes;
+    write(state, out, this.outputLength);
   }
 
   /**
@@ -397,7 +394,7 @@ export abstract class Blake2 extends Hasher {
   digestInto(out: Uint8Array): void {
     this.block.fill(0, this.position);
     this.compress(this.counter + this.position, true);
-    wordsToBytes(this.state, out, this.outputLength, true);
+    littleEndianBytes(this.state, out, this.outputLength);
   }
 
   load(source: this): this {

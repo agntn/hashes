@@ -24,10 +24,14 @@ const M = new Int32Array(16);
  *
  * @param h - Chained state, eight words, updated in place.
  * @param block - A view over the block.
- * @param counter - Bytes hashed through this block.
- * @param last - Whether this is the final block.
+ * @param progress - Bytes hashed through this block, and whether it is the final one.
  */
-function compress(h: Int32Array, block: DataView, counter: number, last: boolean): void {
+function compress(
+  h: Int32Array,
+  block: DataView,
+  progress: Readonly<{ counter: number; last: boolean }>,
+): void {
+  const { counter, last } = progress;
   const m = M;
   for (let i = 0; i < 16; i++) m[i] = block.getInt32(i * 4, true);
   let v0 = h[0]!;
@@ -166,6 +170,6 @@ export class Blake2sHasher extends Blake2 {
   }
 
   protected compress(counter: number, last: boolean): void {
-    compress(this.state, this.view, counter, last);
+    compress(this.state, this.view, { counter, last });
   }
 }

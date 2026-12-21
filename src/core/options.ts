@@ -97,7 +97,7 @@ export function checkedParameters(
   const checked: Record<string, ParameterValue> = {};
   for (const [name, value] of Object.entries(values)) {
     const option = declared.get(name);
-    if (option === undefined) throw unknownParameter(algorithm, name, value, oneRound);
+    if (option === undefined) throw unknownParameter(algorithm, [name, value], oneRound);
     checked[name] = coerce(option, value);
   }
   if (oneRound !== undefined) assertOneRound(checked, oneRound);
@@ -108,17 +108,16 @@ export function checkedParameters(
  * Refuses a name the algorithm doesn't declare, and names what the call does take instead.
  *
  * @param algorithm - The algorithm the parameter was for.
- * @param name - The parameter as passed.
- * @param value - Its value.
+ * @param parameter - The name and value as passed.
  * @param oneRound - Why the call runs one round, when it does: `rounds` and `chain` stay unlisted.
  * @returns {InvalidOptionError} The error to throw.
  */
 function unknownParameter(
   algorithm: Hash,
-  name: string,
-  value: unknown,
+  parameter: readonly [name: string, value: unknown],
   oneRound: string | undefined,
 ): InvalidOptionError {
+  const [name, value] = parameter;
   const taken = (oneRound === undefined ? parameterOptions : oneRoundOptions)(algorithm);
   const takes =
     taken.length > 0

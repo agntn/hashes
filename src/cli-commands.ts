@@ -153,16 +153,15 @@ const hmacParameters = builtinParameters(
  *
  * @param algorithm - The resolved algorithm.
  * @param args - The parsed arguments.
- * @param flags - The parameter flags the command takes.
- * @param oneRound - Why the command runs one round, for HMAC.
+ * @param oneRound - Why the command runs one round, for HMAC, whose flags are fewer.
  * @returns {Record<string, ParameterValue>} The options to hash with.
  */
 function readParameters(
   algorithm: Hash,
   args: Readonly<Record<string, unknown>>,
-  flags: Readonly<Record<string, unknown>> = parameters,
   oneRound?: string,
 ): Record<string, ParameterValue> {
+  const flags = oneRound === undefined ? parameters : hmacParameters;
   const given = Object.fromEntries(
     Object.keys(flags)
       .filter((name) => args[name] !== undefined)
@@ -385,7 +384,7 @@ export const hmacCommand = defineTool({
     const texts = params.input.slice(0, -1);
     const key = decodeInput(params.input.at(-1) ?? "", params.keyEncoding ?? "utf8", "key");
     const encoding = params.encoding ?? "hex";
-    const options = readParameters(hash, params, hmacParameters, HMAC_ONE_ROUND);
+    const options = readParameters(hash, params, HMAC_ONE_ROUND);
     const [only, ...more] = texts;
     if (only !== undefined && more.length === 0) {
       const input = readInput(only, params.inputEncoding);
@@ -433,7 +432,8 @@ export const verifyCommand = defineTool({
     assertDrawnOptions(hash.info(), options);
     const [only, ...more] = texts;
     if (only === undefined || more.length > 0) {
-      return verifyList(hash, texts, params.inputEncoding, { encoding, ...options }, expected);
+      const run = { hash, options: { encoding, ...options }, expected };
+      return verifyList(run, texts, params.inputEncoding);
     }
     const result = hash.hash(readInput(only, params.inputEncoding), {
       encoding,
@@ -441,7 +441,7 @@ export const verifyCommand = defineTool({
     } as HashOptions);
     const verdict = verdictOf(result, expected);
     if (!verdict.match) process.exitCode = 1;
-    const note = verifyNote(hash, options, expected, [verdict]);
+    const note = verifyNote({ hash, options, expected }, [verdict]);
     const lines = verdict.match
       ? [`MATCH ${hash.name()} ${verdict.digest}`]
       : [
@@ -459,6 +459,14 @@ interface Expected {
   readonly expected: string;
   readonly expectedLength: number;
   readonly prefix?: DigestPrefix;
+}
+
+/** What a verify hashes with, and what the digest should come out as. */
+interface VerifyRun {
+  readonly hash: Hash;
+  /** The options to hash with. */
+  readonly options: Readonly<Record<string, ParameterValue>>;
+  readonly expected: Expected;
 }
 
 /**
@@ -484,27 +492,28 @@ function expectedOf(
 /**
  * Checks candidates against one digest in the lines `hashes_verify` gives, exit 1 if none match.
  *
- * @param hash - The algorithm.
+ * @param run - The algorithm, its options with the digest encoding among them, and the digest.
  * @param texts - The inputs as given.
  * @param encoding - How to read them.
- * @param options - What to hash them with, the digest encoding among them.
- * @param expected - The expected digest, and its prefix if it is one.
  * @returns {ToolResult<VerifyList>} The verdicts.
  */
 function verifyList(
-  hash: Hash,
+  run: VerifyRun & { readonly options: { readonly encoding: TextEncoding } },
   texts: readonly string[],
   encoding: InputEncoding | undefined,
-  options: Readonly<Record<string, ParameterValue>> & { readonly encoding: TextEncoding },
-  expected: Expected,
 ): ToolResult<VerifyList> {
+  const { hash, options, expected } = run;
   const items = readInputs(texts, encoding).map((input) =>
     isBatchError(input)
       ? input
       : settled(() => verdictOf(hash.hash(input, options as HashOptions), expected)),
   );
-  const note = verifyNote(hash, options, expected, items);
-  const { text, matches } = verifyListText(items, texts, hash.name(), expected.expected, note);
+  const note = verifyNote(run, items);
+  const { text, matches } = verifyListText(items, texts, {
+    name: hash.name(),
+    expected: expected.expected,
+    note,
+  });
   if (matches === 0) process.exitCode = 1;
   return {
     content: [{ type: "text", text }],
@@ -515,18 +524,15 @@ function verifyList(
 /**
  * Says what a prefix covered, or names a length mismatch in the CLI's words.
  *
- * @param hash - The algorithm.
- * @param options - The options it ran with.
- * @param expected - The expected digest, and its prefix if it is one.
+ * @param run - The algorithm, the options it ran with and the expected digest.
  * @param items - Every verdict, or the refusal of its input.
  * @returns {string | undefined} One line, or nothing when the lengths agree or an input matched.
  */
 function verifyNote(
-  hash: Hash,
-  options: Readonly<Record<string, ParameterValue>>,
-  expected: Expected,
+  run: VerifyRun,
   items: readonly (VerifyDetails | BatchError)[],
 ): string | undefined {
+  const { hash, options, expected } = run;
   if (expected.prefix === undefined) return lengthNote(hash, options, items);
   return prefixText(hash.name(), expected.prefix, items);
 }

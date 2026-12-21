@@ -268,7 +268,11 @@ describe("registry", () => {
         if (options?.ssid === undefined) throw new MissingOptionError("ssid");
         const salt = new TextEncoder().encode(options.ssid);
         return {
-          digest: pbkdf2(() => new Sha1Hasher(), passphrase, salt, 4096, 32),
+          digest: pbkdf2(() => new Sha1Hasher(), passphrase, {
+            salt,
+            iterations: 4096,
+            keyLength: 32,
+          }),
           reported: { ssid: options.ssid },
         };
       }
@@ -613,7 +617,9 @@ describe("digests", () => {
 
   it.each(CHECKSUM_REFERENCES)(
     "matches zlib, crccheck, xxhash, GnuPG and binascii on %i bytes",
-    (length, adler, bzip2, xz, xxh32Digest, xxh32Seeded, xxh64Digest, openpgp, xmodem, iscsi) => {
+    (length, ...digests) => {
+      const [adler, bzip2, xz, xxh32Digest, xxh32Seeded, xxh64Digest, openpgp, xmodem, iscsi] =
+        digests;
       const input = checksumInput(length);
       const xxh32 = (seed?: number) => ({ bits: 32, seed }) as XxhashOptions;
       expect(create("adler32").hash(input).digest).toBe(adler);
@@ -1316,7 +1322,10 @@ describe("byte functions", () => {
 
   it("run a sponge on keccakF1600 that gives Node's SHA3-256 and SHAKE128", () => {
     /* Absorbs whole and squeezes `length` bytes, on a state off a word boundary. */
-    const sponge = (message: Uint8Array, rate: number, suffix: number, length: number) => {
+    const sponge = (
+      message: Uint8Array,
+      { rate, suffix, length }: Readonly<Record<"rate" | "suffix" | "length", number>>,
+    ) => {
       const padded = new Uint8Array((Math.floor(message.length / rate) + 1) * rate);
       padded.set(message);
       padded[message.length] = padded[message.length]! ^ suffix;
@@ -1335,10 +1344,10 @@ describe("byte functions", () => {
       return out;
     };
     for (const bytes of inputs) {
-      expect(sponge(bytes, 136, 0x06, 32).toHex()).toBe(
+      expect(sponge(bytes, { rate: 136, suffix: 0x06, length: 32 }).toHex()).toBe(
         createHash("sha3-256").update(bytes).digest("hex"),
       );
-      expect(sponge(bytes, 168, 0x1f, 400).toHex()).toBe(
+      expect(sponge(bytes, { rate: 168, suffix: 0x1f, length: 400 }).toHex()).toBe(
         createHash("shake128", { outputLength: 400 }).update(bytes).digest("hex"),
       );
     }
@@ -1388,7 +1397,7 @@ describe("byte functions", () => {
       expect(hmac(create, key, salt).toHex()).toBe(
         createHmac(name, key).update(salt).digest("hex"),
       );
-      expect(pbkdf2(create, key, salt, 3, 100).toHex()).toBe(
+      expect(pbkdf2(create, key, { salt, iterations: 3, keyLength: 100 }).toHex()).toBe(
         pbkdf2Sync(key, salt, 3, 100, name).toString("hex"),
       );
     }
@@ -1478,7 +1487,7 @@ describe("byte functions", () => {
           );
         }
       }
-      expect(pbkdf2(create, password, salt, 2048, 64).toHex()).toBe(
+      expect(pbkdf2(create, password, { salt, iterations: 2048, keyLength: 64 }).toHex()).toBe(
         pbkdf2Sync(password, salt, 2048, 64, name).toString("hex"),
       );
     }
@@ -1491,14 +1500,14 @@ describe("byte functions", () => {
     const info = Uint8Array.fromHex("f0f1f2f3f4f5f6f7f8f9");
     const prk = hkdfExtract(sha256Hasher, salt, ikm);
     expect(prk.toHex()).toBe("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5");
-    expect(hkdfExpand(sha256Hasher, prk, info, 42).toHex()).toBe(
+    expect(hkdfExpand(sha256Hasher, prk, { info, keyLength: 42 }).toHex()).toBe(
       "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
     );
     const empty = new Uint8Array(0);
     expect(hkdfExtract(sha256Hasher, empty, ikm).toHex()).toBe(
       "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04",
     );
-    expect(hkdf(sha256Hasher, ikm, empty, empty, 42).toHex()).toBe(
+    expect(hkdf(sha256Hasher, ikm, { salt: empty, info: empty, keyLength: 42 }).toHex()).toBe(
       "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8",
     );
   });
@@ -1514,16 +1523,15 @@ describe("byte functions", () => {
     for (const [name, create] of Object.entries(hashers)) {
       const hashLength = create().outputLength;
       for (const salt of [new Uint8Array(0), new Uint8Array(13), new Uint8Array(200).fill(0xaa)]) {
-        for (const length of [1, hashLength - 1, hashLength, hashLength + 1, 255 * hashLength]) {
-          expect(hkdf(create, ikm, salt, info, length).toHex(), `${name} ${length}`).toBe(
-            Buffer.from(hkdfSync(name, ikm, salt, info, length)).toString("hex"),
+        for (const keyLength of [1, hashLength - 1, hashLength, hashLength + 1, 255 * hashLength]) {
+          expect(hkdf(create, ikm, { salt, info, keyLength }).toHex(), `${name} ${keyLength}`).toBe(
+            Buffer.from(hkdfSync(name, ikm, salt, info, keyLength)).toString("hex"),
           );
         }
       }
-      for (const length of [0, 255 * hashLength + 1, 1.5, Number.NaN]) {
-        expect(() => hkdf(create, ikm, new Uint8Array(0), info, length)).toThrow(
-          InvalidOptionError,
-        );
+      for (const keyLength of [0, 255 * hashLength + 1, 1.5, Number.NaN]) {
+        const parameters = { salt: new Uint8Array(0), info, keyLength };
+        expect(() => hkdf(create, ikm, parameters)).toThrow(InvalidOptionError);
       }
     }
   });
@@ -1544,9 +1552,10 @@ describe("byte functions", () => {
     const password = new TextEncoder().encode("password");
     const salt = Uint8Array.fromHex("0102030405060708");
     for (const [name, create] of Object.entries(hashers)) {
-      expect(evpBytesToKey(create, password, salt, 1, 48).toHex(), name).toBe(
-        vectors[name as keyof typeof vectors],
-      );
+      expect(
+        evpBytesToKey(create, password, { salt, iterations: 1, length: 48 }).toHex(),
+        name,
+      ).toBe(vectors[name as keyof typeof vectors]);
     }
   });
 
@@ -1555,15 +1564,14 @@ describe("byte functions", () => {
     function nodeEvp(
       name: string,
       password: Uint8Array,
-      salt: Uint8Array,
-      passes: number,
-      length: number,
+      parameters: Parameters<typeof evpBytesToKey>[2],
     ) {
+      const { salt, iterations, length } = parameters;
       const out: number[] = [];
       let block = Buffer.alloc(0);
       while (out.length < length) {
         block = createHash(name).update(block).update(password).update(salt).digest();
-        for (let i = 1; i < passes; i++) block = createHash(name).update(block).digest();
+        for (let i = 1; i < iterations; i++) block = createHash(name).update(block).digest();
         out.push(...block);
       }
       return Buffer.from(out.slice(0, length)).toString("hex");
@@ -1580,10 +1588,11 @@ describe("byte functions", () => {
         new Uint8Array(8).fill(7),
         new Uint8Array(13).fill(9),
       ]) {
-        for (const passes of [1, 3]) {
+        for (const iterations of [1, 3]) {
           for (const length of [1, 16, 31, 32, 33, 100]) {
-            expect(evpBytesToKey(create, password, salt, passes, length).toHex()).toBe(
-              nodeEvp(name, password, salt, passes, length),
+            const parameters = { salt, iterations, length };
+            expect(evpBytesToKey(create, password, parameters).toHex()).toBe(
+              nodeEvp(name, password, parameters),
             );
           }
         }
@@ -1593,13 +1602,11 @@ describe("byte functions", () => {
 
   it("refuse EVP_BytesToKey costs and lengths that are not positive integers", () => {
     const derive = (iterations: number, length: number) =>
-      evpBytesToKey(
-        () => new Md5Hasher(),
-        new Uint8Array(1),
-        new Uint8Array(0),
+      evpBytesToKey(() => new Md5Hasher(), new Uint8Array(1), {
+        salt: new Uint8Array(0),
         iterations,
         length,
-      );
+      });
     for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => derive(bad, 32)).toThrow(`Invalid option iterations=${bad}`);
       expect(() => derive(1, bad)).toThrow(`Invalid option length=${bad}`);
@@ -1647,22 +1654,37 @@ describe("byte functions", () => {
     expect(() => hmac(() => new Sha256Hasher(), loose("key"), new Uint8Array(0))).toThrow(
       new HashError("key must be a Uint8Array, not string"),
     );
-    expect(() => pbkdf2(() => new Sha256Hasher(), new Uint8Array(1), loose("salt"), 1, 32)).toThrow(
-      new HashError("salt must be a Uint8Array, not string"),
-    );
     expect(() =>
-      hkdf(() => new Sha256Hasher(), new Uint8Array(1), new Uint8Array(0), loose("info"), 32),
+      pbkdf2(() => new Sha256Hasher(), new Uint8Array(1), {
+        salt: loose("salt"),
+        iterations: 1,
+        keyLength: 32,
+      }),
+    ).toThrow(new HashError("salt must be a Uint8Array, not string"));
+    expect(() =>
+      hkdf(() => new Sha256Hasher(), new Uint8Array(1), {
+        salt: new Uint8Array(0),
+        info: loose("info"),
+        keyLength: 32,
+      }),
     ).toThrow(new HashError("info must be a Uint8Array, not string"));
     expect(() =>
-      evpBytesToKey(() => new Md5Hasher(), loose("password"), new Uint8Array(0), 1, 32),
+      evpBytesToKey(() => new Md5Hasher(), loose("password"), {
+        salt: new Uint8Array(0),
+        iterations: 1,
+        length: 32,
+      }),
     ).toThrow(new HashError("password must be a Uint8Array, not string"));
-    expect(() => scrypt(new Uint8Array(1), loose("salt"), 16, 1, 1, 32)).toThrow(
-      new HashError("salt must be a Uint8Array, not string"),
-    );
+    expect(() =>
+      scrypt(new Uint8Array(1), loose("salt"), { N: 16, r: 1, p: 1, keyLength: 32 }),
+    ).toThrow(new HashError("salt must be a Uint8Array, not string"));
   });
 
   it("refuse a factory that gives no hasher before the first block", () => {
     const bytes = new Uint8Array(1);
+    const pbkdf2Parameters = { salt: bytes, iterations: 1, keyLength: 32 };
+    const hkdfParameters = { salt: bytes, info: bytes, keyLength: 32 };
+    const evpParameters = { salt: bytes, iterations: 1, length: 48 };
     const factories = [
       () => create("sha256"),
       () => undefined,
@@ -1683,16 +1705,16 @@ describe("byte functions", () => {
     for (const factory of factories) {
       for (const derive of [
         () => hmac(factory, bytes, bytes),
-        () => pbkdf2(factory, bytes, bytes, 1, 32),
-        () => hkdf(factory, bytes, bytes, bytes, 32),
+        () => pbkdf2(factory, bytes, pbkdf2Parameters),
+        () => hkdf(factory, bytes, hkdfParameters),
         () => hkdfExtract(factory, bytes, bytes),
-        () => hkdfExpand(factory, new Uint8Array(32), bytes, 32),
-        () => evpBytesToKey(factory, bytes, bytes, 1, 48),
+        () => hkdfExpand(factory, new Uint8Array(32), hkdfParameters),
+        () => evpBytesToKey(factory, bytes, evpParameters),
       ]) {
         expect(derive).toThrow(InvalidOptionError);
       }
     }
-    expect(() => pbkdf2(factories[0]!, bytes, bytes, 1, 32)).toThrow(
+    expect(() => pbkdf2(factories[0]!, bytes, pbkdf2Parameters)).toThrow(
       new InvalidOptionError(
         "create",
         "Sha256",
@@ -1707,21 +1729,21 @@ describe("byte functions", () => {
       ),
     );
     expect(() => hmac(factories[3]!, bytes, bytes)).toThrow("Invalid option create=object");
-    expect(() => evpBytesToKey(factories[5]!, bytes, bytes, 1, 48)).toThrow(
+    expect(() => evpBytesToKey(factories[5]!, bytes, evpParameters)).toThrow(
       "Invalid option create=Object",
     );
     let calls = 0;
     const flaky = (() => (++calls > 1 ? undefined : new Sha256Hasher())) as () => Sha256Hasher;
     for (const derive of [
       () => hmac(flaky, bytes, bytes),
-      () => pbkdf2(flaky, bytes, bytes, 1, 32),
-      () => hkdfExpand(flaky, new Uint8Array(32), bytes, 32),
-      () => evpBytesToKey(flaky, bytes, bytes, 1, 48),
+      () => pbkdf2(flaky, bytes, pbkdf2Parameters),
+      () => hkdfExpand(flaky, new Uint8Array(32), hkdfParameters),
+      () => evpBytesToKey(flaky, bytes, evpParameters),
     ]) {
       calls = 0;
       expect(derive).toThrow("Invalid option create=undefined");
     }
-    expect(() => evpBytesToKey(factories[6]!, bytes, bytes, 1, 48)).toThrow(
+    expect(() => evpBytesToKey(factories[6]!, bytes, evpParameters)).toThrow(
       new InvalidOptionError("create", "Sha256", "must be a function that returns a Hasher"),
     );
   });
@@ -1839,7 +1861,9 @@ describe("byte functions", () => {
 
   it("derive scrypt bytes as RFC 7914 and Node do", () => {
     const text = (value: string) => new TextEncoder().encode(value);
-    expect(scrypt(new Uint8Array(0), new Uint8Array(0), 16, 1, 1, 64).toHex()).toBe(
+    expect(
+      scrypt(new Uint8Array(0), new Uint8Array(0), { N: 16, r: 1, p: 1, keyLength: 64 }).toHex(),
+    ).toBe(
       "77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906",
     );
     for (const [N, r, p, keyLength] of [
@@ -1847,25 +1871,26 @@ describe("byte functions", () => {
       [2, 1, 1, 16],
       [16, 3, 2, 33],
     ] as const) {
-      expect(scrypt(text("password"), text("NaCl"), N, r, p, keyLength)).toEqual(
+      expect(scrypt(text("password"), text("NaCl"), { N, r, p, keyLength })).toEqual(
         new Uint8Array(scryptSync("password", "NaCl", keyLength, { N, r, p })),
       );
     }
   });
 
   it("refuse scrypt costs that RFC 7914 rules out before any work", () => {
-    const derive = (N: number, r: number, p: number, keyLength: number) => () =>
-      scrypt(new Uint8Array(1), new Uint8Array(1), N, r, p, keyLength);
+    const parameters = { N: 16, r: 8, p: 1, keyLength: 32 };
+    const derive = (changed: Partial<typeof parameters>) => () =>
+      scrypt(new Uint8Array(1), new Uint8Array(1), { ...parameters, ...changed });
     for (const N of [0, 1, 3, 1000, 1.5, Number.NaN]) {
-      expect(derive(N, 8, 1, 32)).toThrow(`Invalid option N=${N}`);
+      expect(derive({ N })).toThrow(`Invalid option N=${N}`);
     }
     for (const bad of [0, -1, 1.5, Number.NaN, 2 ** 31]) {
-      expect(derive(16, bad, 1, 32)).toThrow(`Invalid option r=${bad}`);
-      expect(derive(16, 8, bad, 32)).toThrow(`Invalid option p=${bad}`);
-      expect(derive(16, 8, 1, bad)).toThrow(`Invalid option keyLength=${bad}`);
+      expect(derive({ r: bad })).toThrow(`Invalid option r=${bad}`);
+      expect(derive({ p: bad })).toThrow(`Invalid option p=${bad}`);
+      expect(derive({ keyLength: bad })).toThrow(`Invalid option keyLength=${bad}`);
     }
-    expect(derive(65536, 1, 1, 32)).toThrow("Invalid option N=65536");
-    expect(derive(2, 1, 2 ** 24, 32)).toThrow("Invalid option p=16777216");
+    expect(derive({ N: 65536, r: 1 })).toThrow("Invalid option N=65536");
+    expect(derive({ N: 2, r: 1, p: 2 ** 24 })).toThrow("Invalid option p=16777216");
   });
 
   it("derive Argon2 bytes as RFC 9106 and Node do, past 128 blocks a lane and 64 bytes out", () => {
@@ -1951,7 +1976,11 @@ describe("byte functions", () => {
 
   it("refuse PBKDF2 costs and lengths that are not positive integers", () => {
     const derive = (iterations: number, keyLength: number) =>
-      pbkdf2(() => new Sha256Hasher(), new Uint8Array(1), new Uint8Array(1), iterations, keyLength);
+      pbkdf2(() => new Sha256Hasher(), new Uint8Array(1), {
+        salt: new Uint8Array(1),
+        iterations,
+        keyLength,
+      });
     for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => derive(bad, 32)).toThrow(InvalidOptionError);
       expect(() => derive(1, bad)).toThrow(InvalidOptionError);
@@ -2133,7 +2162,12 @@ describe("byte function subpaths", () => {
 
 describe("rounds", () => {
   /* Node's digest looped as many rounds, each over the last digest's bytes or its hex. */
-  function nodeRounds(name: string, input: string, rounds: number, chain: "bytes" | "hex") {
+  function nodeRounds(
+    name: string,
+    input: string,
+    options: Readonly<{ rounds: number; chain: "bytes" | "hex" }>,
+  ) {
+    const { rounds, chain } = options;
     let digest = createHash(name).update(input).digest();
     for (let round = 1; round < rounds; round++) {
       digest = createHash(name)
@@ -2153,7 +2187,7 @@ describe("rounds", () => {
     ] as const) {
       for (const chain of ["bytes", "hex"] as const) {
         expect(create(name).hash("abc", { rounds: 1000, chain }).digest).toBe(
-          nodeRounds(node, "abc", 1000, chain),
+          nodeRounds(node, "abc", { rounds: 1000, chain }),
         );
       }
     }
@@ -2161,7 +2195,9 @@ describe("rounds", () => {
 
   it("chains bytes by default and reports rounds and chain only past one round", () => {
     const sha256 = create("sha256");
-    expect(sha256.hash("abc", { rounds: 2 }).digest).toBe(nodeRounds("sha256", "abc", 2, "bytes"));
+    expect(sha256.hash("abc", { rounds: 2 }).digest).toBe(
+      nodeRounds("sha256", "abc", { rounds: 2, chain: "bytes" }),
+    );
     expect(sha256.hash("abc", { rounds: 2 }).options).toEqual({
       encoding: "hex",
       rounds: 2,
@@ -2684,7 +2720,8 @@ describe("extendDigest", () => {
     ],
   ] as const)(
     "forges HAVAL-256 in %i passes past its version field, the digest PHP gives",
-    (passes, known, field, expected) => {
+    (passes, known, ...forgery) => {
+      const [field, expected] = forgery;
       /* PHP 8.5.11: hash("haval256,<passes>", "k3y" . "user=a" . $padding . "&admin=1"). */
       const forged = extendDigest({
         algorithm: "haval",
@@ -3831,18 +3868,16 @@ describe("bcrypt", () => {
     ],
   ] as const;
 
-  it.each(vectors)(
-    "hashes %j at cost %i as the reference does",
-    (password, cost, salt, digest, crypt) => {
-      const result = create("bcrypt").hash(password, { salt, cost } as BcryptOptions);
+  it.each(vectors)("hashes %j at cost %i as the reference does", (password, cost, ...hashed) => {
+    const [salt, digest, crypt] = hashed;
+    const result = create("bcrypt").hash(password, { salt, cost } as BcryptOptions);
 
-      expect(result.digest).toBe(digest);
-      expect(result.options["crypt"]).toBe(`$2b$${crypt.slice(4)}`);
-      expect(
-        bcrypt(new TextEncoder().encode(password), Uint8Array.fromHex(salt), cost).toHex(),
-      ).toBe(digest);
-    },
-  );
+    expect(result.digest).toBe(digest);
+    expect(result.options["crypt"]).toBe(`$2b$${crypt.slice(4)}`);
+    expect(bcrypt(new TextEncoder().encode(password), Uint8Array.fromHex(salt), cost).toHex()).toBe(
+      digest,
+    );
+  });
 
   it("writes the $2b$ string from the salt, cost and digest", () => {
     const [, cost, salt, digest, crypt] = vectors[1];

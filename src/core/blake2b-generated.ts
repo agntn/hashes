@@ -16,7 +16,12 @@ const schedule = /* @__PURE__ */ new Uint8Array([
   26, 0, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 28, 20, 8, 16, 18, 30, 26, 12,
   2, 24, 0, 4, 22, 14, 10, 6,
 ]);
-export function compressTS(h: Int32Array, m: Int32Array, counter: number, last: boolean): void {
+export function compressTS(
+  h: Int32Array,
+  m: Int32Array,
+  progress: Readonly<{ counter: number; last: boolean }>,
+): void {
+  const { counter, last } = progress;
   let l0 = h[0]! | 0;
   let h0 = h[1]! | 0;
   let l1 = h[2]! | 0;

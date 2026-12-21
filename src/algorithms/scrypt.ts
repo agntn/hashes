@@ -68,7 +68,7 @@ export class Scrypt extends Kdf<ScryptOptions> {
     const { N, r, p, keyLength } = costParameters(options);
     const salt = resolveSalt(options);
     return {
-      digest: scrypt(bytes, salt, N, r, p, keyLength),
+      digest: scrypt(bytes, salt, { N, r, p, keyLength }),
       reported: { N, r, p, keyLength, salt: salt.toHex() },
     };
   }

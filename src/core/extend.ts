@@ -135,7 +135,7 @@ function padding(block: number, littleEndian: boolean, length: number): Uint8Arr
   const size = least + ((block - ((length + least) % block)) % block);
   const out = new Uint8Array(size);
   out[0] = 0x80;
-  writeBitLength(viewOf(out), size, length, littleEndian);
+  writeBitLength(viewOf(out), length, littleEndian);
   return out;
 }
 

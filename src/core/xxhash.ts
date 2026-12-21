@@ -83,19 +83,19 @@ function xxh32(data: Uint8Array, seed: number): Uint8Array {
   return digest;
 }
 
-const PRIME64_1_HIGH = 0x9e3779b1;
-const PRIME64_1_LOW = 0x85ebca87;
-const PRIME64_2_HIGH = 0xc2b2ae3d;
-const PRIME64_2_LOW = 0x27d4eb4f;
-const PRIME64_3_HIGH = 0x165667b1;
-const PRIME64_3_LOW = 0x9e3779f9;
-const PRIME64_4_HIGH = 0x85ebca77;
-const PRIME64_4_LOW = 0xc2b2ae63;
-const PRIME64_5_HIGH = 0x27d4eb2f;
-const PRIME64_5_LOW = 0x165667c5;
+/** A 64-bit constant in two unsigned halves. */
+interface Word {
+  readonly high: number;
+  readonly low: number;
+}
+
+const PRIME64_1: Word = { high: 0x9e3779b1, low: 0x85ebca87 };
+const PRIME64_2: Word = { high: 0xc2b2ae3d, low: 0x27d4eb4f };
+const PRIME64_3: Word = { high: 0x165667b1, low: 0x9e3779f9 };
+const PRIME64_4: Word = { high: 0x85ebca77, low: 0xc2b2ae63 };
+const PRIME64_5: Word = { high: 0x27d4eb2f, low: 0x165667c5 };
 /** 2^64 - PRIME64_1, so adding it subtracts PRIME64_1. */
-const MINUS_PRIME64_1_HIGH = 0x61c8864e;
-const MINUS_PRIME64_1_LOW = 0x7a143579;
+const MINUS_PRIME64_1: Word = { high: 0x61c8864e, low: 0x7a143579 };
 
 /** Where the state keeps the four stripe accumulators, the hash and a scratch word. */
 const HASH = 8;
@@ -124,10 +124,10 @@ function multiplyHigh(a: number, b: number): number {
  *
  * @param s - The state.
  * @param i - Index of the word's high half.
- * @param high - The prime's high half.
- * @param low - The prime's low half.
+ * @param prime - The prime.
  */
-function multiply(s: Uint32Array, i: number, high: number, low: number): void {
+function multiply(s: Uint32Array, i: number, prime: Word): void {
+  const { high, low } = prime;
   const h = s[i]!;
   const l = s[i + 1]!;
   s[i] = multiplyHigh(l, low) + Math.imul(h, low) + Math.imul(l, high);
@@ -135,30 +135,40 @@ function multiply(s: Uint32Array, i: number, high: number, low: number): void {
 }
 
 /**
- * Adds an unsigned 64-bit value to the word at `i`, modulo 2^64.
+ * Adds a constant to the word at `i`, modulo 2^64.
  *
  * @param s - The state.
  * @param i - Index of the word's high half.
- * @param high - High half of the value.
- * @param low - Low half of the value.
+ * @param constant - The constant.
  */
-function add(s: Uint32Array, i: number, high: number, low: number): void {
-  const sum = s[i + 1]! + low;
-  s[i] = s[i]! + high + (sum > 0xffffffff ? 1 : 0);
+function add(s: Uint32Array, i: number, constant: Word): void {
+  const sum = s[i + 1]! + constant.low;
+  s[i] = s[i]! + constant.high + (sum > 0xffffffff ? 1 : 0);
   s[i + 1] = sum;
 }
 
 /**
- * XORs a 64-bit value into the word at `i`.
+ * Adds the scratch word to the word at `i`, modulo 2^64.
  *
  * @param s - The state.
  * @param i - Index of the word's high half.
+ */
+function addScratch(s: Uint32Array, i: number): void {
+  const sum = s[i + 1]! + s[SCRATCH + 1]!;
+  s[i] = s[i]! + s[SCRATCH]! + (sum > 0xffffffff ? 1 : 0);
+  s[i + 1] = sum;
+}
+
+/**
+ * XORs a 64-bit value into the hash.
+ *
+ * @param s - The state.
  * @param high - High half of the value.
  * @param low - Low half of the value.
  */
-function xor(s: Uint32Array, i: number, high: number, low: number): void {
-  s[i] = s[i]! ^ high;
-  s[i + 1] = s[i + 1]! ^ low;
+function xorHash(s: Uint32Array, high: number, low: number): void {
+  s[HASH] = s[HASH]! ^ high;
+  s[HASH + 1] = s[HASH + 1]! ^ low;
 }
 
 /**
@@ -182,10 +192,10 @@ function rotate(s: Uint32Array, i: number, bits: number): void {
  * @param i - Index of the accumulator's high half.
  */
 function round(s: Uint32Array, i: number): void {
-  multiply(s, SCRATCH, PRIME64_2_HIGH, PRIME64_2_LOW);
-  add(s, i, s[SCRATCH]!, s[SCRATCH + 1]!);
+  multiply(s, SCRATCH, PRIME64_2);
+  addScratch(s, i);
   rotate(s, i, 31);
-  multiply(s, i, PRIME64_1_HIGH, PRIME64_1_LOW);
+  multiply(s, i, PRIME64_1);
 }
 
 /**
@@ -194,10 +204,10 @@ function round(s: Uint32Array, i: number): void {
  * @param s - The state.
  */
 function mixScratch(s: Uint32Array): void {
-  multiply(s, SCRATCH, PRIME64_2_HIGH, PRIME64_2_LOW);
+  multiply(s, SCRATCH, PRIME64_2);
   rotate(s, SCRATCH, 31);
-  multiply(s, SCRATCH, PRIME64_1_HIGH, PRIME64_1_LOW);
-  xor(s, HASH, s[SCRATCH]!, s[SCRATCH + 1]!);
+  multiply(s, SCRATCH, PRIME64_1);
+  xorHash(s, s[SCRATCH]!, s[SCRATCH + 1]!);
 }
 
 /**
@@ -208,10 +218,10 @@ function mixScratch(s: Uint32Array): void {
  * @param end - Offset after the last whole stripe.
  */
 function stripes(s: Uint32Array, view: DataView, end: number): void {
-  add(s, 0, PRIME64_1_HIGH, PRIME64_1_LOW);
-  add(s, 0, PRIME64_2_HIGH, PRIME64_2_LOW);
-  add(s, 2, PRIME64_2_HIGH, PRIME64_2_LOW);
-  add(s, 6, MINUS_PRIME64_1_HIGH, MINUS_PRIME64_1_LOW);
+  add(s, 0, PRIME64_1);
+  add(s, 0, PRIME64_2);
+  add(s, 2, PRIME64_2);
+  add(s, 6, MINUS_PRIME64_1);
   for (let offset = 0; offset < end; offset += 32) {
     for (let lane = 0; lane < 8; lane += 2) {
       s[SCRATCH] = view.getUint32(offset + lane * 4 + 4, true);
@@ -230,14 +240,14 @@ function stripes(s: Uint32Array, view: DataView, end: number): void {
     s[SCRATCH] = s[lane]!;
     s[SCRATCH + 1] = s[lane + 1]!;
     rotate(s, SCRATCH, bits);
-    add(s, HASH, s[SCRATCH]!, s[SCRATCH + 1]!);
+    addScratch(s, HASH);
   }
   for (let lane = 0; lane < 8; lane += 2) {
     s[SCRATCH] = s[lane]!;
     s[SCRATCH + 1] = s[lane + 1]!;
     mixScratch(s);
-    multiply(s, HASH, PRIME64_1_HIGH, PRIME64_1_LOW);
-    add(s, HASH, PRIME64_4_HIGH, PRIME64_4_LOW);
+    multiply(s, HASH, PRIME64_1);
+    add(s, HASH, PRIME64_4);
   }
 }
 
@@ -263,9 +273,11 @@ function xxh64(data: Uint8Array, seed: bigint): Uint8Array {
   } else {
     s[HASH] = seedHigh;
     s[HASH + 1] = seedLow;
-    add(s, HASH, PRIME64_5_HIGH, PRIME64_5_LOW);
+    add(s, HASH, PRIME64_5);
   }
-  add(s, HASH, Math.floor(data.length / 0x1_0000_0000), data.length >>> 0);
+  s[SCRATCH] = Math.floor(data.length / 0x1_0000_0000);
+  s[SCRATCH + 1] = data.length;
+  addScratch(s, HASH);
 
   let offset = stripeEnd;
   for (; offset + 8 <= data.length; offset += 8) {
@@ -273,33 +285,33 @@ function xxh64(data: Uint8Array, seed: bigint): Uint8Array {
     s[SCRATCH + 1] = view.getUint32(offset, true);
     mixScratch(s);
     rotate(s, HASH, 27);
-    multiply(s, HASH, PRIME64_1_HIGH, PRIME64_1_LOW);
-    add(s, HASH, PRIME64_4_HIGH, PRIME64_4_LOW);
+    multiply(s, HASH, PRIME64_1);
+    add(s, HASH, PRIME64_4);
   }
   if (offset + 4 <= data.length) {
     s[SCRATCH] = 0;
     s[SCRATCH + 1] = view.getUint32(offset, true);
-    multiply(s, SCRATCH, PRIME64_1_HIGH, PRIME64_1_LOW);
-    xor(s, HASH, s[SCRATCH]!, s[SCRATCH + 1]!);
+    multiply(s, SCRATCH, PRIME64_1);
+    xorHash(s, s[SCRATCH]!, s[SCRATCH + 1]!);
     rotate(s, HASH, 23);
-    multiply(s, HASH, PRIME64_2_HIGH, PRIME64_2_LOW);
-    add(s, HASH, PRIME64_3_HIGH, PRIME64_3_LOW);
+    multiply(s, HASH, PRIME64_2);
+    add(s, HASH, PRIME64_3);
     offset += 4;
   }
   for (; offset < data.length; offset++) {
     s[SCRATCH] = 0;
     s[SCRATCH + 1] = data[offset]!;
-    multiply(s, SCRATCH, PRIME64_5_HIGH, PRIME64_5_LOW);
-    xor(s, HASH, s[SCRATCH]!, s[SCRATCH + 1]!);
+    multiply(s, SCRATCH, PRIME64_5);
+    xorHash(s, s[SCRATCH]!, s[SCRATCH + 1]!);
     rotate(s, HASH, 11);
-    multiply(s, HASH, PRIME64_1_HIGH, PRIME64_1_LOW);
+    multiply(s, HASH, PRIME64_1);
   }
 
-  xor(s, HASH, 0, s[HASH]! >>> 1);
-  multiply(s, HASH, PRIME64_2_HIGH, PRIME64_2_LOW);
-  xor(s, HASH, s[HASH]! >>> 29, (s[HASH + 1]! >>> 29) | (s[HASH]! << 3));
-  multiply(s, HASH, PRIME64_3_HIGH, PRIME64_3_LOW);
-  xor(s, HASH, 0, s[HASH]!);
+  xorHash(s, 0, s[HASH]! >>> 1);
+  multiply(s, HASH, PRIME64_2);
+  xorHash(s, s[HASH]! >>> 29, (s[HASH + 1]! >>> 29) | (s[HASH]! << 3));
+  multiply(s, HASH, PRIME64_3);
+  xorHash(s, 0, s[HASH]!);
 
   const digest = new Uint8Array(8);
   const out = new DataView(digest.buffer);

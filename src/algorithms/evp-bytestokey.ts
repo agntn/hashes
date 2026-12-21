@@ -121,9 +121,12 @@ export class EvpBytesToKey extends Kdf<EvpBytesToKeyOptions> {
    */
   protected derive(bytes: Uint8Array, options?: Readonly<EvpBytesToKeyOptions>): Derivation {
     const { digest, create, iterations, keyLength, ivLength, salt } = parameters(options);
-    const length = keyLength + ivLength;
     return {
-      digest: evpBytesToKey(create, bytes, salt ?? new Uint8Array(0), iterations, length),
+      digest: evpBytesToKey(create, bytes, {
+        salt: salt ?? new Uint8Array(0),
+        iterations,
+        length: keyLength + ivLength,
+      }),
       reported: {
         digest,
         iterations,

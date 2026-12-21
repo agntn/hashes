@@ -16,26 +16,30 @@ const IV = /* @__PURE__ */ new Uint32Array([
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ]);
 
+/** One compression. A node's last one is kept back until it is known whether it is the root. */
+interface Output {
+  /** Input chaining value, eight words. */
+  readonly cv: Uint32Array;
+  /** Message block, sixteen little-endian words. */
+  readonly block: Uint32Array;
+  /** Chunk counter. */
+  readonly counter: number;
+  /** Bytes of the block that carry data. */
+  readonly blockLength: number;
+  /** Domain flags. The root learns it is one last. */
+  flags: number;
+}
+
 /**
  * Runs the compression function and writes the first eight output words, the chaining value.
  * The seven rounds are unrolled with the message schedule already permuted, so the hot loop
  * touches only local variables.
  *
- * @param cv - Input chaining value, eight words.
- * @param m - Message block, sixteen little-endian words.
- * @param counter - Chunk counter; only its low 32 bits, since the input fits in memory.
- * @param blockLength - Bytes of the block that carry data.
- * @param flags - Domain flags.
- * @param out - Where the eight output words go; may be `cv` itself.
+ * @param output - What to compress.
+ * @param out - Where the eight output words go; may be the input chaining value itself.
  */
-function compress(
-  cv: Uint32Array,
-  m: Uint32Array,
-  counter: number,
-  blockLength: number,
-  flags: number,
-  out: Uint32Array,
-): void {
+function compress(output: Readonly<Output>, out: Uint32Array): void {
+  const { cv, block: m, counter, blockLength, flags } = output;
   const m0 = m[0]!;
   const m1 = m[1]!;
   const m2 = m[2]!;
@@ -758,15 +762,15 @@ function compress(
 }
 
 /**
- * Reads up to one 64-byte block as sixteen little-endian words, zero-padded.
+ * Reads a block of up to 64 bytes as sixteen little-endian words, zero-padded.
  *
  * @param data - The input.
  * @param offset - Where the block starts.
- * @param length - Bytes of the block that carry data.
  * @param words - Where the words go.
  */
-function readBlock(data: Uint8Array, offset: number, length: number, words: Uint32Array): void {
-  if (length === BLOCK_LEN) {
+function readBlock(data: Uint8Array, offset: number, words: Uint32Array): void {
+  const length = data.length - offset;
+  if (length >= BLOCK_LEN) {
     for (let word = 0; word < 16; word++) {
       const byte = offset + word * 4;
       words[word] =
@@ -780,57 +784,39 @@ function readBlock(data: Uint8Array, offset: number, length: number, words: Uint
   }
 }
 
-/** The last compression of a node, kept back until it is known whether it is the root. */
-interface Output {
-  readonly cv: Uint32Array;
-  readonly block: Uint32Array;
-  readonly counter: number;
-  readonly blockLength: number;
-  readonly flags: number;
-}
-
 /**
  * Compresses every block of one chunk but the last, and returns the last as a pending output.
  *
  * @param data - The input.
- * @param start - Where the chunk starts.
- * @param end - Where it ends, at most `CHUNK_LEN` later.
  * @param counter - The chunk's index.
  * @returns {Output} The chunk's final block, not yet compressed.
  */
-function chunkOutput(data: Uint8Array, start: number, end: number, counter: number): Output {
+function chunkOutput(data: Uint8Array, counter: number): Output {
   const cv = IV.slice();
   const block = new Uint32Array(16);
-  let flags = CHUNK_START;
-  let offset = start;
-  while (end - offset > BLOCK_LEN) {
-    readBlock(data, offset, BLOCK_LEN, block);
-    compress(cv, block, counter, BLOCK_LEN, flags, cv);
-    flags = 0;
-    offset += BLOCK_LEN;
+  const node = { cv, block, counter, blockLength: BLOCK_LEN, flags: CHUNK_START };
+  let offset = counter * CHUNK_LEN;
+  const end = Math.min(offset + CHUNK_LEN, data.length);
+  for (; end - offset > BLOCK_LEN; offset += BLOCK_LEN) {
+    readBlock(data, offset, block);
+    compress(node, cv);
+    node.flags = 0;
   }
-  const blockLength = end - offset;
-  readBlock(data, offset, blockLength, block);
-  return { cv, block, counter, blockLength, flags: flags | CHUNK_END };
+  readBlock(data, offset, block);
+  node.blockLength = end - offset;
+  node.flags |= CHUNK_END;
+  return node;
 }
 
 /**
  * Compresses a pending output into a chaining value.
  *
  * @param output - The pending output.
- * @param extraFlags - `ROOT` for the root, nothing otherwise.
  * @returns {Uint32Array} The eight-word result.
  */
-function finish(output: Readonly<Output>, extraFlags = 0): Uint32Array {
+function finish(output: Readonly<Output>): Uint32Array {
   const out = new Uint32Array(8);
-  compress(
-    output.cv,
-    output.block,
-    output.counter,
-    output.blockLength,
-    output.flags | extraFlags,
-    out,
-  );
+  compress(output, out);
   return out;
 }
 
@@ -858,19 +844,19 @@ export function blake3(data: Uint8Array): Uint8Array {
   const chunks = Math.max(1, Math.ceil(data.length / CHUNK_LEN));
   const stack: Uint32Array[] = [];
   for (let index = 0; index < chunks - 1; index++) {
-    const start = index * CHUNK_LEN;
-    let cv = finish(chunkOutput(data, start, start + CHUNK_LEN, index));
+    let cv = finish(chunkOutput(data, index));
     // A completed subtree merges once per trailing zero bit of the number of chunks so far.
     for (let total = index + 1; (total & 1) === 0; total >>>= 1) {
       cv = finish(parentOutput(stack.pop()!, cv));
     }
     stack.push(cv);
   }
-  let output = chunkOutput(data, (chunks - 1) * CHUNK_LEN, data.length, chunks - 1);
+  let output = chunkOutput(data, chunks - 1);
   while (stack.length > 0) {
     output = parentOutput(stack.pop()!, finish(output));
   }
-  const words = finish(output, ROOT);
+  output.flags |= ROOT;
+  const words = finish(output);
   const digest = new Uint8Array(32);
   const view = new DataView(digest.buffer);
   for (let word = 0; word < 8; word++) view.setUint32(word * 4, words[word]!, true);

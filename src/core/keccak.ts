@@ -4,7 +4,7 @@
  * high 32-bit half, so the state is fifty int32 values.
  */
 import { HashError, InvalidOptionError } from "./errors.ts";
-import { Hasher, assertBytes, viewOf, wordsToBytes } from "./hasher.ts";
+import { Hasher, assertBytes, littleEndianBytes, viewOf } from "./hasher.ts";
 import { permuteTS, wasm } from "./keccak-generated.ts";
 import { loadKernel } from "./wasm.ts";
 
@@ -113,7 +113,7 @@ export class KeccakHasher extends Hasher {
     state[position >> 2] = state[position >> 2]! ^ (this.suffix << ((position & 3) << 3));
     state[last >> 2] = state[last >> 2]! ^ (0x80 << ((last & 3) << 3));
     permute(state);
-    wordsToBytes(state, out, Math.min(this.blockLength, this.outputLength), true);
+    littleEndianBytes(state, out, Math.min(this.blockLength, this.outputLength));
     for (let offset = this.blockLength; offset < this.outputLength; offset++) {
       if (offset % this.blockLength === 0) permute(state);
       const i = offset % this.blockLength;

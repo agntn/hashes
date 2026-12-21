@@ -103,9 +103,11 @@ export abstract class FixedHash<Options extends HashOptions = HashOptions> exten
       if (options?.key !== undefined) {
         assertOneRound(options, HMAC_ONE_ROUND);
         const tag = this.hmac(toBytes(options.key), toBytes(input), options);
-        return encodeDigest(tag, this.key, "hmac", encoding, {
-          ...this.reported(options),
-          hmac: true,
+        return encodeDigest(tag, {
+          algorithm: this.key,
+          operation: "hmac",
+          encoding,
+          options: { ...this.reported(options), hmac: true },
         });
       }
       let digest = this.digest(toBytes(input), options);
@@ -113,13 +115,12 @@ export abstract class FixedHash<Options extends HashOptions = HashOptions> exten
         digest = this.digest(chain === "hex" ? toBytes(digest.toHex()) : digest, options);
       }
       const reported = this.reported(options);
-      return encodeDigest(
-        digest,
-        this.key,
-        "hash",
+      return encodeDigest(digest, {
+        algorithm: this.key,
+        operation: "hash",
         encoding,
-        rounds > 1 ? { ...reported, rounds, chain } : reported,
-      );
+        options: rounds > 1 ? { ...reported, rounds, chain } : reported,
+      });
     });
   }
 }

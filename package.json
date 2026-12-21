@@ -140,7 +140,6 @@
     "ai": "catalog:dev",
     "esbuild": "catalog:dev",
     "obuild": "catalog:dev",
-    "oxlint-tsgolint": "catalog:dev",
     "typebox": "catalog:dev",
     "typescript": "catalog:dev",
     "vite": "catalog:",

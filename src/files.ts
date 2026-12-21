@@ -113,7 +113,7 @@ export async function hashFile(
     const hasher = hash.hasher(rest);
     for await (const chunk of createReadStream(path)) hasher.update(chunk as Uint8Array);
     const { encoding: _encoding, ...reported } = shape.options;
-    return encodeDigest(hasher.digest(), shape.algorithm, "hash", shape.encoding, reported);
+    return encodeDigest(hasher.digest(), { ...shape, options: reported });
   } catch (error) {
     throw readError(path, error);
   }

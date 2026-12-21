@@ -296,16 +296,15 @@ function encodingArgument(value: unknown): TextEncoding {
  *
  * @param name - The text argument, for the error.
  * @param text - Its checked value.
- * @param encodingName - The encoding argument, for the error.
- * @param encoding - The encoding argument as passed.
+ * @param argument - The encoding argument: its name, for the error, and its value as passed.
  * @returns {HashInput} Text, or the decoded bytes.
  */
 function decodedArgument(
   name: string,
   text: string,
-  encodingName: string,
-  encoding: unknown,
+  argument: readonly [name: string, value: unknown],
 ): HashInput {
+  const [encodingName, encoding] = argument;
   if (encoding === undefined) return text;
   if (typeof encoding === "string" && (INPUT_ENCODINGS as readonly string[]).includes(encoding)) {
     return decodeInput(text, encoding as InputEncoding, name);
@@ -322,7 +321,7 @@ function decodedArgument(
  */
 function inputArgument(value: unknown, encoding: unknown): HashInput {
   const text = textArgument("input", value, MAX_INPUT_LENGTH);
-  return decodedArgument("input", text, "inputEncoding", encoding);
+  return decodedArgument("input", text, ["inputEncoding", encoding]);
 }
 
 /** One input, or a list of them hashed with the same options. */
@@ -346,7 +345,8 @@ function inputsArgument(value: unknown, encoding: unknown): Inputs {
     const input = inputArgument(value, encoding);
     return { list: false, text: value as string, value: input };
   }
-  const texts = listArgument("input", value, MAX_BATCH_INPUTS, MAX_INPUT_LENGTH) ?? [];
+  const texts =
+    listArgument("input", value, { items: MAX_BATCH_INPUTS, length: MAX_INPUT_LENGTH }) ?? [];
   const total = texts.reduce((sum, text) => sum + text.length, 0);
   if (total > MAX_INPUT_LENGTH) {
     throw new InvalidOptionError(
@@ -356,7 +356,7 @@ function inputsArgument(value: unknown, encoding: unknown): Inputs {
     );
   }
   const values = texts.map((text, index) =>
-    decodedArgument(`input ${index + 1}`, text, "inputEncoding", encoding),
+    decodedArgument(`input ${index + 1}`, text, ["inputEncoding", encoding]),
   );
   return { list: true, texts, values };
 }
@@ -370,7 +370,7 @@ function inputsArgument(value: unknown, encoding: unknown): Inputs {
  */
 function keyArgument(value: unknown, encoding: unknown): HashInput {
   const text = textArgument("key", value, MAX_KEY_LENGTH);
-  return decodedArgument("key", text, "keyEncoding", encoding);
+  return decodedArgument("key", text, ["keyEncoding", encoding]);
 }
 
 /**
@@ -465,19 +465,18 @@ function assertWithinLimit(name: string, value: ParameterValue): void {
  * option refuses it by the same rule as any other undeclared parameter.
  *
  * @param algorithm - The resolved algorithm.
- * @param salt - The salt argument as passed.
- * @param parameters - The parameters argument as passed.
- * @param accepted - The arguments the tool takes, which an option in `parameters` is sent to.
- * @param oneRound - Why the tool runs one round, for HMAC and length extension.
+ * @param params - The salt and parameters arguments as passed.
+ * @param tool - The arguments the tool takes, which an option in `parameters` is sent to, and why
+ *   it runs one round, for HMAC and length extension.
  * @returns {Record<string, ParameterValue>} The options to hash with.
  */
 function algorithmOptions(
   algorithm: Hash,
-  salt: unknown,
-  parameters: unknown,
-  accepted: readonly string[],
-  oneRound?: string,
+  params: Readonly<{ salt?: unknown; parameters?: unknown }>,
+  tool: Readonly<{ accepted: readonly string[]; oneRound?: string }>,
 ): Record<string, ParameterValue> {
+  const { salt, parameters } = params;
+  const { accepted, oneRound } = tool;
   if (parameters !== undefined && (typeof parameters !== "object" || parameters === null)) {
     throw new InvalidOptionError("parameters", parameters, "must be an object of option values");
   }
@@ -952,12 +951,9 @@ export function hashCompute(
   const algorithm = algorithmArgument(params.algorithm);
   const inputs = inputsArgument(params.input, params.inputEncoding);
   const encoding = encodingArgument(params.encoding);
-  const options = algorithmOptions(
-    algorithm,
-    params.salt,
-    params.parameters,
-    TOOL_ARGUMENTS.hashes_compute,
-  );
+  const options = algorithmOptions(algorithm, params, {
+    accepted: TOOL_ARGUMENTS.hashes_compute,
+  });
   const digest = (input: HashInput): DigestDetails =>
     digestDetails(algorithm.hash(input, { encoding, ...options } as HashOptions), encoding);
   if (!inputs.list) return digestResult(digest(inputs.value));
@@ -1018,10 +1014,8 @@ export function hashHmac(params: HashHmacParams): ToolResult<DigestDetails | Dig
   }
   const options = algorithmOptions(
     algorithm,
-    undefined,
-    params.parameters,
-    TOOL_ARGUMENTS.hashes_hmac_compute,
-    HMAC_ONE_ROUND,
+    { parameters: params.parameters },
+    { accepted: TOOL_ARGUMENTS.hashes_hmac_compute, oneRound: HMAC_ONE_ROUND },
   );
   const tag = (input: HashInput): DigestDetails =>
     digestDetails(algorithm.hash(input, { ...options, encoding, key } as HashOptions), encoding);
@@ -1061,12 +1055,9 @@ export function hashVerify(
   const encoding = encodingArgument(params.encoding);
   const prefix = matchArgument(params.match, params.encoding) ? digestPrefix(expected) : undefined;
   const expectedLength = prefix?.bytes.length ?? toolExpected(expected, encoding).length;
-  const options = algorithmOptions(
-    algorithm,
-    params.salt,
-    params.parameters,
-    TOOL_ARGUMENTS.hashes_verify,
-  );
+  const options = algorithmOptions(algorithm, params, {
+    accepted: TOOL_ARGUMENTS.hashes_verify,
+  });
   assertDrawnOptions(algorithm.info(), options);
   const verdict = (input: HashInput): VerifyDetails =>
     verdictOf(algorithm.hash(input, { encoding, ...options } as HashOptions), {
@@ -1085,13 +1076,11 @@ export function hashVerify(
   }
   assertBatchCost(algorithm, options, inputs.values.length);
   const items = inputs.values.map((input) => settled(() => verdict(input)));
-  const { text, matches, hashedAny } = verifyListText(
-    items,
-    inputs.texts,
-    algorithm.name(),
+  const { text, matches, hashedAny } = verifyListText(items, inputs.texts, {
+    name: algorithm.name(),
     expected,
-    lengthNote(items),
-  );
+    note: lengthNote(items),
+  });
   return listResult(text, { expected, matches, items }, hashedAny);
 }
 
@@ -1115,7 +1104,7 @@ export function lengthMismatch(
   const { expectedLength: expected, digestLength: actual } = first;
   const shared = verdicts.every((item) => !item.match && item.digestLength === actual);
   if (!shared || expected === actual) return undefined;
-  return { expected, actual, fixes: lengthFixes(hash, options, actual, expected) };
+  return { expected, actual, fixes: lengthFixes(hash, options, { actual, expected }) };
 }
 
 /**
@@ -1200,19 +1189,16 @@ function lengthText(name: string, mismatch: LengthMismatch): string {
  *
  * @param items - Every verdict, or the refusal of its input.
  * @param texts - The inputs as passed, for their labels.
- * @param name - The algorithm.
- * @param expected - The expected digest.
- * @param note - Why no input could match, under the expected digest.
+ * @param against - The algorithm, the expected digest, and why no input could match, under it.
  * @returns {{ text: string; matches: number; hashedAny: boolean }} The text, the count of
  *   matches and whether any input got a digest.
  */
 export function verifyListText(
   items: readonly (VerifyDetails | BatchError)[],
   texts: readonly string[],
-  name: string,
-  expected: string,
-  note?: string,
+  against: Readonly<{ name: string; expected: string; note?: string | undefined }>,
 ): { text: string; matches: number; hashedAny: boolean } {
+  const { name, expected, note } = against;
   const matches = items.filter((item) => !("error" in item) && item.match).length;
   const verdicts = items.map((item) =>
     "match" in item && item.match ? "match     " : "mismatch  ",
@@ -1294,20 +1280,16 @@ export function hashDigestExtend(params: HashDigestExtendParams): ToolResult<Ext
     );
   }
   const message = toBytes(
-    decodedArgument(
-      "message",
-      textArgument("message", params.message, MAX_INPUT_LENGTH),
+    decodedArgument("message", textArgument("message", params.message, MAX_INPUT_LENGTH), [
       "messageEncoding",
       params.messageEncoding,
-    ),
+    ]),
   );
   const suffix = toBytes(
-    decodedArgument(
-      "suffix",
-      textArgument("suffix", params.suffix, MAX_INPUT_LENGTH),
+    decodedArgument("suffix", textArgument("suffix", params.suffix, MAX_INPUT_LENGTH), [
       "suffixEncoding",
       params.suffixEncoding,
-    ),
+    ]),
   );
   const first = secretLengthArgument("secretLength", params.secretLength);
   const last =
@@ -1318,10 +1300,8 @@ export function hashDigestExtend(params: HashDigestExtendParams): ToolResult<Ext
   const algorithm = algorithmArgument(params.algorithm);
   const parameters = algorithmOptions(
     algorithm,
-    undefined,
-    params.parameters,
-    TOOL_ARGUMENTS.hashes_digest_extend,
-    EXTENSION_ONE_ROUND,
+    { parameters: params.parameters },
+    { accepted: TOOL_ARGUMENTS.hashes_digest_extend, oneRound: EXTENSION_ONE_ROUND },
   );
   const digest = Uint8Array.fromHex(hex);
   const extensions: Extension[] = [];
@@ -1415,7 +1395,10 @@ export function hashDigestIdentify(
     return { content: [{ type: "text", text: [text, ...next].join("\n") }], details: found };
   }
   const digests =
-    listArgument("digest", params.digest, MAX_BATCH_DIGESTS, MAX_EXPECTED_LENGTH) ?? [];
+    listArgument("digest", params.digest, {
+      items: MAX_BATCH_DIGESTS,
+      length: MAX_EXPECTED_LENGTH,
+    }) ?? [];
   const blank = digests.findIndex((digest) => digest.trim() === "");
   if (blank !== -1)
     throw new InvalidOptionError(`digest ${blank + 1}`, "(empty)", "must not be empty");
@@ -1465,26 +1448,24 @@ function identityBlock(found: DigestIdentity): { text: string; next: string[] } 
 }
 
 /**
- * Checks a list argument: an array of at most `maxItems` strings, each within its length.
+ * Checks a list argument: an array of at most `items` strings, each within its length.
  *
  * @param name - The argument, for the error.
  * @param value - The value as passed.
- * @param maxItems - Most entries.
- * @param maxLength - Longest entry.
+ * @param limits - Most entries, and the longest entry.
  * @returns {string[] | undefined} The entries, or nothing when the argument was left out.
  */
 function listArgument(
   name: string,
   value: unknown,
-  maxItems: number,
-  maxLength: number,
+  limits: Readonly<{ items: number; length: number }>,
 ): string[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw new InvalidOptionError(name, value, "must be a list of strings");
-  if (value.length === 0 || value.length > maxItems) {
-    throw new InvalidOptionError(name, `${value.length} entries`, `takes 1 to ${maxItems}`);
+  if (value.length === 0 || value.length > limits.items) {
+    throw new InvalidOptionError(name, `${value.length} entries`, `takes 1 to ${limits.items}`);
   }
-  return value.map((entry: unknown) => textArgument(name, entry, maxLength));
+  return value.map((entry: unknown) => textArgument(name, entry, limits.length));
 }
 
 /**
@@ -1521,7 +1502,8 @@ function searchTargets(
   if (!Array.isArray(digest)) {
     return read(textArgument("digest", digest, MAX_EXPECTED_LENGTH).trim(), "digest");
   }
-  const digests = listArgument("digest", digest, MAX_BATCH_DIGESTS, MAX_EXPECTED_LENGTH) ?? [];
+  const digests =
+    listArgument("digest", digest, { items: MAX_BATCH_DIGESTS, length: MAX_EXPECTED_LENGTH }) ?? [];
   return digests.map((each, index) => read(each.trim(), `digest ${index + 1}`));
 }
 
@@ -1548,26 +1530,32 @@ export function hashDigestSearch(
 ): ToolResult<DigestSearch | DigestSearchBatch> {
   assertArguments("hashes_digest_search", params);
   const target = searchTargets(params);
-  const words = listArgument("words", params.words, MAX_SEARCH_WORDS, MAX_WORD_LENGTH);
+  const words = listArgument("words", params.words, {
+    items: MAX_SEARCH_WORDS,
+    length: MAX_WORD_LENGTH,
+  });
   if (words === undefined) throw new MissingOptionError("words");
   const options: SearchDigestOptions = {
     words,
     minWords: countArgument("minWords", params.minWords, MAX_SEARCH_WORDS),
     maxWords: countArgument("maxWords", params.maxWords, MAX_SEARCH_WORDS),
-    joiners: listArgument("joiners", params.joiners, MAX_SEARCH_JOINERS, MAX_JOINER_LENGTH),
-    cases: listArgument("cases", params.cases, SEARCH_CASES.length, MAX_ALGORITHM_LENGTH) as
-      | SearchCase[]
-      | undefined,
-    algorithms: listArgument(
-      "algorithms",
-      params.algorithms,
-      MAX_SEARCH_ALGORITHMS,
-      MAX_ALGORITHM_LENGTH,
-    ),
+    joiners: listArgument("joiners", params.joiners, {
+      items: MAX_SEARCH_JOINERS,
+      length: MAX_JOINER_LENGTH,
+    }),
+    cases: listArgument("cases", params.cases, {
+      items: SEARCH_CASES.length,
+      length: MAX_ALGORITHM_LENGTH,
+    }) as SearchCase[] | undefined,
+    algorithms: listArgument("algorithms", params.algorithms, {
+      items: MAX_SEARCH_ALGORITHMS,
+      length: MAX_ALGORITHM_LENGTH,
+    }),
     rounds: countArgument("rounds", params.rounds, MAX_SEARCH_ROUNDS),
-    chains: listArgument("chains", params.chains, SEARCH_CHAINS.length, MAX_ALGORITHM_LENGTH) as
-      | SearchChain[]
-      | undefined,
+    chains: listArgument("chains", params.chains, {
+      items: SEARCH_CHAINS.length,
+      length: MAX_ALGORITHM_LENGTH,
+    }) as SearchChain[] | undefined,
     limit: MAX_SEARCH_HASHES,
     byteLimit: MAX_SEARCH_BYTES,
     onProgress,
@@ -1637,7 +1625,11 @@ function toolRefusal(
   parameters: Readonly<Record<string, number | string>> | undefined,
 ): string | undefined {
   try {
-    algorithmOptions(resolveAlgorithm(name), salt, parameters, TOOL_ARGUMENTS.hashes_verify);
+    algorithmOptions(
+      resolveAlgorithm(name),
+      { salt, parameters },
+      { accepted: TOOL_ARGUMENTS.hashes_verify },
+    );
     return undefined;
   } catch (error) {
     if (error instanceof InvalidOptionError) return error.message;

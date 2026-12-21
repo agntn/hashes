@@ -25,31 +25,52 @@ const BLOCK = 128;
 /** The version the padding names. There has only ever been 1. */
 const VERSION = 1;
 
-/** A Boolean function of the seven words before the one a step writes. The paper's five follow. */
-type BooleanFunction = (
-  x6: number,
-  x5: number,
-  x4: number,
-  x3: number,
-  x2: number,
-  x1: number,
-  x0: number,
-) => number;
+/** The seven words a Boolean function mixes, x0 first, shared: hashing is synchronous. */
+const X = /* @__PURE__ */ new Int32Array(7);
 
-const FUNCTIONS: readonly BooleanFunction[] = [
-  (x6, x5, x4, x3, x2, x1, x0) => (x1 & (x0 ^ x4)) ^ (x2 & x5) ^ (x3 & x6) ^ x0,
-  (x6, x5, x4, x3, x2, x1, x0) =>
-    (x2 & ((x1 & ~x3) ^ (x4 & x5) ^ x6 ^ x0)) ^ (x4 & (x1 ^ x5)) ^ (x3 & x5) ^ x0,
-  (x6, x5, x4, x3, x2, x1, x0) => (x3 & ((x1 & x2) ^ x6 ^ x0)) ^ (x1 & x4) ^ (x2 & x5) ^ x0,
-  (x6, x5, x4, x3, x2, x1, x0) =>
-    (x4 & ((x5 & ~x2) ^ (x3 & ~x6) ^ x1 ^ x6 ^ x0)) ^ (x3 & ((x1 & x2) ^ x5 ^ x6)) ^ (x2 & x6) ^ x0,
-  (x6, x5, x4, x3, x2, x1, x0) => (x0 & ((x1 & x2 & x3) ^ ~x5)) ^ (x1 & x4) ^ (x2 & x5) ^ (x3 & x6),
-];
+/**
+ * The paper's five Boolean functions of the words in `X`, one a pass. A table of five would be a
+ * call the engine can't inline, once per step.
+ *
+ * @param index - The pass, from 0.
+ * @returns {number} The mixed word.
+ */
+function mixed(index: number): number {
+  switch (index) {
+    case 0:
+      return (X[1]! & (X[0]! ^ X[4]!)) ^ (X[2]! & X[5]!) ^ (X[3]! & X[6]!) ^ X[0]!;
+    case 1:
+      return (
+        (X[2]! & ((X[1]! & ~X[3]!) ^ (X[4]! & X[5]!) ^ X[6]! ^ X[0]!)) ^
+        (X[4]! & (X[1]! ^ X[5]!)) ^
+        (X[3]! & X[5]!) ^
+        X[0]!
+      );
+    case 2:
+      return (
+        (X[3]! & ((X[1]! & X[2]!) ^ X[6]! ^ X[0]!)) ^ (X[1]! & X[4]!) ^ (X[2]! & X[5]!) ^ X[0]!
+      );
+    case 3:
+      return (
+        (X[4]! & ((X[5]! & ~X[2]!) ^ (X[3]! & ~X[6]!) ^ X[1]! ^ X[6]! ^ X[0]!)) ^
+        (X[3]! & ((X[1]! & X[2]!) ^ X[5]! ^ X[6]!)) ^
+        (X[2]! & X[6]!) ^
+        X[0]!
+      );
+    default:
+      return (
+        (X[0]! & ((X[1]! & X[2]! & X[3]!) ^ ~X[5]!)) ^
+        (X[1]! & X[4]!) ^
+        (X[2]! & X[5]!) ^
+        (X[3]! & X[6]!)
+      );
+  }
+}
 
-/** The word each argument of a Boolean function reads, x6 first. */
+/** The register each input of a Boolean function reads, x6 first. */
 type Permutation = readonly [number, number, number, number, number, number, number];
 
-/** Which word each function argument reads, pass by pass, for 3, 4 and 5 passes. */
+/** Which register each function input reads, pass by pass, for 3, 4 and 5 passes. */
 const PERMUTATIONS: readonly (readonly Permutation[])[] = [
   [
     [1, 0, 3, 5, 6, 2, 4],
@@ -236,24 +257,22 @@ export class HavalHasher extends ResumableHasher {
    */
   private pass(index: number): void {
     const t = REGISTERS;
-    const f = FUNCTIONS[index]!;
     const order = ORDERS[index]!;
     const [p6, p5, p4, p3, p2, p1, p0] = PERMUTATIONS[this.passes - 3]![index]!;
     const constants = this.table;
     const base = 8 + 32 * index;
     for (let j = 0; j < 32; j++) {
-      const value = f(
-        t[(p6 - j) & 7]!,
-        t[(p5 - j) & 7]!,
-        t[(p4 - j) & 7]!,
-        t[(p3 - j) & 7]!,
-        t[(p2 - j) & 7]!,
-        t[(p1 - j) & 7]!,
-        t[(p0 - j) & 7]!,
-      );
+      X[6] = t[(p6 - j) & 7]!;
+      X[5] = t[(p5 - j) & 7]!;
+      X[4] = t[(p4 - j) & 7]!;
+      X[3] = t[(p3 - j) & 7]!;
+      X[2] = t[(p2 - j) & 7]!;
+      X[1] = t[(p1 - j) & 7]!;
+      X[0] = t[(p0 - j) & 7]!;
       const target = (7 - j) & 7;
       t[target] =
-        (rotr(value, 7) + rotr(t[target]!, 11) + WORDS[order[j]!]! + constants[base + j]!) | 0;
+        (rotr(mixed(index), 7) + rotr(t[target]!, 11) + WORDS[order[j]!]! + constants[base + j]!) |
+        0;
     }
   }
 

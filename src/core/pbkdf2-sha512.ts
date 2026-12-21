@@ -1,4 +1,4 @@
-import { wordsToBytes } from "./hasher.ts";
+import { bigEndianBytes } from "./hasher.ts";
 import { keyHmac } from "./hmac.ts";
 import { Sha512Hasher } from "./sha2.ts";
 import { iterationKernel } from "./sha512-runtime.ts";
@@ -98,7 +98,7 @@ export function derive512(
       for (const [lane, chain] of lanes.entries()) {
         const start = offset + lane * gap;
         const out = chain.output.subarray(start, start + 64);
-        wordsToBytes(sum.subarray(lane * 16), out, out.length, false);
+        bigEndianBytes(sum.subarray(lane * 16), out, out.length);
       }
     }
     return chains.map((chain) => chain.output);

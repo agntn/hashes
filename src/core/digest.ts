@@ -138,23 +138,27 @@ export function toBytes(input: HashInput): Uint8Array {
   return typeof input === "string" ? new TextEncoder().encode(input) : input;
 }
 
+/** What a result says about its digest besides the bytes. */
+interface DigestFacts {
+  /** Name of the algorithm that produced it. */
+  readonly algorithm: string;
+  /** Whether this is a plain hash or an HMAC. */
+  readonly operation: "hash" | "hmac";
+  /** Output encoding. */
+  readonly encoding: OutputEncoding;
+  /** Options the digest depends on besides the encoding. */
+  readonly options?: Readonly<Record<string, unknown>> | undefined;
+}
+
 /**
  * Encodes a raw digest into the result shape every algorithm returns.
  *
  * @param raw - Raw digest bytes.
- * @param algorithm - Name of the algorithm that produced them.
- * @param operation - Whether this is a plain hash or an HMAC.
- * @param encoding - Output encoding.
- * @param extraOptions - Options the digest depends on besides the encoding.
+ * @param facts - What the result reports next to them.
  * @returns {HashResult} The encoded result.
  */
-export function encodeDigest(
-  raw: Uint8Array,
-  algorithm: string,
-  operation: "hash" | "hmac",
-  encoding: OutputEncoding,
-  extraOptions?: Readonly<Record<string, unknown>>,
-): HashResult {
+export function encodeDigest(raw: Uint8Array, facts: DigestFacts): HashResult {
+  const { algorithm, operation, encoding, options } = facts;
   // A plain Uint8Array over the same bytes, since a subclass may return a Buffer.
   const digest =
     encoding === "binary"
@@ -170,7 +174,7 @@ export function encodeDigest(
     operation,
     encoding,
     digestLength: raw.length,
-    options: { encoding, ...extraOptions },
+    options: { encoding, ...options },
   };
 }
 

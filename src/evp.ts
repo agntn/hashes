@@ -1,1 +1,1 @@
-export { evpBytesToKey } from "./core/evp.ts";
+export { evpBytesToKey, type EvpBytesToKeyParameters } from "./core/evp.ts";
