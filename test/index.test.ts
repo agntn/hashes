@@ -1698,6 +1698,21 @@ describe("byte functions", () => {
     }
   });
 
+  it("check the scrypt costs they run with, even when a getter changes its answer", () => {
+    let reads = 0;
+    const parameters = {
+      get N() {
+        return ++reads === 1 ? 3 : 16;
+      },
+      r: 1,
+      p: 1,
+      keyLength: 32,
+    };
+    expect(() => scrypt(new Uint8Array(1), new Uint8Array(1), parameters)).toThrow(
+      "Invalid option N=3",
+    );
+  });
+
   it("refuse a factory that gives no hasher before the first block", () => {
     const bytes = new Uint8Array(1);
     const pbkdf2Parameters = { salt: bytes, iterations: 1, keyLength: 32 };

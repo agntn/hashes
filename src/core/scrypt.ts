@@ -220,7 +220,7 @@ export function scrypt(
   const { N, r, p, keyLength } = parameters;
   assertBytes(password, "password");
   assertBytes(salt, "salt");
-  assertCosts(parameters);
+  assertCosts({ N, r, p, keyLength });
   const words = 32 * r;
   const sha256 = () => new Sha256Hasher();
   const b = pbkdf2(sha256, password, { salt, iterations: 1, keyLength: p * 128 * r });
