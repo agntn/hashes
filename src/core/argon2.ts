@@ -107,21 +107,15 @@ function hashLong(length: number, input: Uint8Array): Uint8Array {
 }
 
 /**
- * The high 32 bits of the product of two unsigned 32-bit integers, from 16-bit halves.
+ * The high 32 bits of the product of two unsigned 32-bit integers. The float product is at most
+ * 2^10 off, so once the exact low word is gone, rounding lands on the right integer.
  *
  * @param a - First factor.
  * @param b - Second factor.
  * @returns {number} The high word, unsigned.
  */
 function mulHigh(a: number, b: number): number {
-  const al = a & 0xffff;
-  const ah = a >>> 16;
-  const bl = b & 0xffff;
-  const bh = b >>> 16;
-  const lh = al * bh;
-  const hl = ah * bl;
-  const middle = ((al * bl) >>> 16) + (lh & 0xffff) + (hl & 0xffff);
-  return ah * bh + (lh >>> 16) + (hl >>> 16) + (middle >>> 16);
+  return ((a * b - (Math.imul(a, b) >>> 0)) / 0x1_0000_0000 + 0.5) >>> 0;
 }
 
 /**
@@ -164,7 +158,7 @@ function mix(v: Uint32Array, at: number): void {
   product = Math.imul(al, bl) >>> 0;
   sum = al + bl + ((product << 1) >>> 0);
   ah =
-    (ah + bh + ((mulHigh(al, bl) << 1) | (product >>> 31)) + Math.floor(sum / 0x1_0000_0000)) >>> 0;
+    (ah + bh + ((mulHigh(al, bl) << 1) | (product >>> 31)) + ((sum / 0x1_0000_0000) >>> 0)) >>> 0;
   al = sum >>> 0;
   t = (dl ^ al) >>> 0;
   dl = (dh ^ ah) >>> 0;
@@ -172,7 +166,7 @@ function mix(v: Uint32Array, at: number): void {
   product = Math.imul(cl, dl) >>> 0;
   sum = cl + dl + ((product << 1) >>> 0);
   ch =
-    (ch + dh + ((mulHigh(cl, dl) << 1) | (product >>> 31)) + Math.floor(sum / 0x1_0000_0000)) >>> 0;
+    (ch + dh + ((mulHigh(cl, dl) << 1) | (product >>> 31)) + ((sum / 0x1_0000_0000) >>> 0)) >>> 0;
   cl = sum >>> 0;
   t = bl ^ cl;
   bh ^= ch;
@@ -181,7 +175,7 @@ function mix(v: Uint32Array, at: number): void {
   product = Math.imul(al, bl) >>> 0;
   sum = al + bl + ((product << 1) >>> 0);
   ah =
-    (ah + bh + ((mulHigh(al, bl) << 1) | (product >>> 31)) + Math.floor(sum / 0x1_0000_0000)) >>> 0;
+    (ah + bh + ((mulHigh(al, bl) << 1) | (product >>> 31)) + ((sum / 0x1_0000_0000) >>> 0)) >>> 0;
   al = sum >>> 0;
   t = dl ^ al;
   dh ^= ah;
@@ -190,7 +184,7 @@ function mix(v: Uint32Array, at: number): void {
   product = Math.imul(cl, dl) >>> 0;
   sum = cl + dl + ((product << 1) >>> 0);
   ch =
-    (ch + dh + ((mulHigh(cl, dl) << 1) | (product >>> 31)) + Math.floor(sum / 0x1_0000_0000)) >>> 0;
+    (ch + dh + ((mulHigh(cl, dl) << 1) | (product >>> 31)) + ((sum / 0x1_0000_0000) >>> 0)) >>> 0;
   cl = sum >>> 0;
   t = bl ^ cl;
   bh ^= ch;
@@ -219,14 +213,18 @@ function xorBlocks(r: Uint32Array, x: Uint32Array, y: Uint32Array): void {
 }
 
 /**
- * G: P over the rows, then the columns, of R = X ^ Y, XORed back with R. The result keeps what
- * `out` held, as every pass after the first asks; the first writes over zeros.
+ * G: P over the rows, then the columns, of R = X ^ Y, XORed back with R.
  *
  * @param r - R, which P then overwrites.
  * @param out - Output block.
+ * @param keep - Whether the result keeps what `out` held, as every pass after the first asks.
  */
-function compress(r: Uint32Array, out: Uint32Array): void {
-  for (let k = 0; k < BLOCK_WORDS; k++) out[k] = out[k]! ^ r[k]!;
+function compress(r: Uint32Array, out: Uint32Array, keep: boolean): void {
+  if (keep) {
+    for (let k = 0; k < BLOCK_WORDS; k++) out[k] = out[k]! ^ r[k]!;
+  } else {
+    out.set(r);
+  }
   for (let at = 0; at < MIXES.length; at += 4) mix(r, at);
   for (let k = 0; k < BLOCK_WORDS; k++) out[k] = out[k]! ^ r[k]!;
 }
@@ -317,8 +315,7 @@ function nextAddresses(matrix: Readonly<Matrix>): void {
   /* X is a zero block both times, which leaves R equal to Y. */
   for (const y of [input, address]) {
     scratch.set(y);
-    address.fill(0);
-    compress(scratch, address);
+    compress(scratch, address, false);
   }
 }
 
@@ -422,7 +419,7 @@ function fillSegment(matrix: Readonly<Matrix>, segment: Segment): void {
     const position = { pass, slice, lane, index };
     const reference = referenceBlock(matrix, position, independent ? -1 : previous);
     xorBlocks(scratch, block(blocks, previous), block(blocks, reference));
-    compress(scratch, block(blocks, current));
+    compress(scratch, block(blocks, current), pass > 0);
   }
 }
 

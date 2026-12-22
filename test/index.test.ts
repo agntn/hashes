@@ -1977,6 +1977,24 @@ describe("byte functions", () => {
     }
   });
 
+  /** This salt meets a product whose float lands just under its high word. Most never do. */
+  it("round the float products inside Argon2 instead of cutting them", () => {
+    const salt = Uint8Array.fromHex("000123b500000000");
+    const cost = { memory: 8, iterations: 1, parallelism: 1, keyLength: 16 };
+    expect(argon2d(new Uint8Array(0), salt, cost)).toEqual(
+      new Uint8Array(
+        argon2Sync("argon2d", {
+          message: new Uint8Array(0),
+          nonce: salt,
+          memory: 8,
+          passes: 1,
+          parallelism: 1,
+          tagLength: 16,
+        }),
+      ),
+    );
+  });
+
   it("refuse Argon2 parameters that RFC 9106 rules out before any work", () => {
     const derive =
       (parameters: object, salt = new Uint8Array(8)) =>
