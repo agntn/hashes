@@ -1,7 +1,18 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  mkdirSync,
+  mkdtempDisposableSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import { builtinAlgorithms, create } from "../src/index.ts";
 
@@ -37,6 +48,46 @@ function countsBefore(file: string, noun: string): number[] {
 }
 
 describe("docs site", () => {
+  it("listens on localhost when the cached hostname is an object", async () => {
+    using app = mkdtempDisposableSync(join(fileURLToPath(docs), ".host-test-"));
+    const cache = join(app.path, "node_modules/.cache/nuxt");
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, "dev-server.json"), '{"hostname":{}}');
+    writeFileSync(join(app.path, "nuxt.config.ts"), "export default {}");
+    const env = { ...process.env, CI: "1", NO_COLOR: "1", NUXT_DEV_EAGER_LISTEN: "1" };
+    for (const key of ["HOST", "NUXT_HOST", "NITRO_HOST"]) Reflect.deleteProperty(env, key);
+    const server = spawn(
+      process.execPath,
+      ["../node_modules/nuxt/bin/nuxt.mjs", "dev", "--no-fork", "--port", "0"],
+      {
+        cwd: app.path,
+        env,
+        stdio: ["ignore", "pipe", "inherit"],
+        timeout: 15_000,
+        killSignal: "SIGKILL",
+      },
+    );
+    const closed = once(server, "close");
+    try {
+      for await (const line of createInterface({ input: server.stdout })) {
+        const port = /http:\/\/localhost:(\d+)\//u.exec(line)?.[1];
+        if (!port) continue;
+        const socket = connect(Number(port), "localhost");
+        try {
+          await once(socket, "connect");
+          expect(socket.remotePort).toBe(Number(port));
+          return;
+        } finally {
+          socket.destroy();
+        }
+      }
+      throw new Error("Nuxt exited before announcing a localhost URL");
+    } finally {
+      server.kill("SIGKILL");
+      await closed;
+    }
+  });
+
   it("has a page for every built-in algorithm, in listing order", () => {
     const pages = readdirSync(new URL("content/2.algorithms/", docs))
       .filter((file) => /^\d{2}\..+\.md$/u.test(file) && !file.startsWith("00."))
