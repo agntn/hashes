@@ -1,4 +1,4 @@
-import { wordsToBytes, writeBitLength } from "./hasher.ts";
+import { bigEndianBytes, writeBitLength } from "./hasher.ts";
 import { compress, scalar, simd } from "./sha512-generated.ts";
 import { loadKernel } from "./wasm.ts";
 
@@ -79,7 +79,7 @@ function blockCount(length: number): number {
 }
 
 function lane(bytes: Uint8Array, start: number) {
-  const view = new DataView(bytes.buffer);
+  const view = new DataView(bytes.buffer, start, 128);
   return (input: Uint8Array, offset: number) => {
     const remaining = input.length - offset;
     if (remaining >= 128) {
@@ -91,13 +91,13 @@ function lane(bytes: Uint8Array, start: number) {
       bytes.set(input.subarray(offset), start);
       bytes[start + remaining] = 0x80;
     }
-    if (remaining < 112) writeBitLength(view, start + 128, input.length, false);
+    if (remaining < 112) writeBitLength(view, input.length, false);
   };
 }
 
 function digest(state: Int32Array): Uint8Array {
   const output = new Uint8Array(64);
-  wordsToBytes(state, output, 64, false);
+  bigEndianBytes(state, output, 64);
   return output;
 }
 

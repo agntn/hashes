@@ -124,7 +124,7 @@ export class Pbkdf2 extends Kdf<Pbkdf2Options> {
       digest:
         (digest === "sha512" && iterations > 1
           ? derive512({ iterations, keyLength }, { password: bytes, salt })?.[0]
-          : undefined) ?? pbkdf2(() => hash.hasher(), bytes, salt, iterations, keyLength),
+          : undefined) ?? pbkdf2(() => hash.hasher(), bytes, { salt, iterations, keyLength }),
       reported: { iterations, digest, keyLength, salt: salt.toHex() },
     };
   }

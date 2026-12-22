@@ -5,25 +5,7 @@
  * function bundles stay as they are.
  */
 import { HashError } from "./errors.ts";
-import { Hasher, assertBytes, viewOf, wordsToBytes } from "./hasher.ts";
-
-/**
- * Writes the bit length before `end`, with no `DataView` to move a buffer off-heap.
- *
- * @param out - The block or padding being written.
- * @param end - Where the length field ends.
- * @param length - Bytes hashed.
- * @param littleEndian - Byte order of the field.
- */
-function writeLength(out: Uint8Array, end: number, length: number, littleEndian: boolean): void {
-  const low = (length % 0x2000_0000) * 8;
-  const high = Math.floor(length / 0x2000_0000);
-  for (let i = 0; i < 4; i++) {
-    const shift = littleEndian ? 8 * i : 24 - 8 * i;
-    out[end - 8 + i] = (littleEndian ? low : high) >>> shift;
-    out[end - 4 + i] = (littleEndian ? high : low) >>> shift;
-  }
-}
+import { Hasher, assertBytes, bigEndianBytes, littleEndianBytes, viewOf } from "./hasher.ts";
 
 /** A hasher padded with a marker, zeros, its own fields and the bit length. */
 export abstract class ResumableHasher extends Hasher {
@@ -107,7 +89,8 @@ export abstract class ResumableHasher extends Hasher {
     this.writeTrailer(buffer, block, this.length);
     this.compress(buffer, 0);
     this.finish();
-    wordsToBytes(this.state, out, this.outputLength, this.littleEndian);
+    const write = this.littleEndian ? littleEndianBytes : bigEndianBytes;
+    write(this.state, out, this.outputLength);
   }
 
   /**
@@ -169,7 +152,8 @@ export abstract class ResumableHasher extends Hasher {
   }
 
   /**
-   * Writes the fields and the bit length that end the padding.
+   * Writes the fields and the bit length that end the padding, with no `DataView` to move a buffer
+   * off-heap.
    *
    * @param out - The block or padding being written.
    * @param end - Where the padding ends.
@@ -177,6 +161,13 @@ export abstract class ResumableHasher extends Hasher {
    */
   private writeTrailer(out: Uint8Array, end: number, length: number): void {
     this.writeFields(out, end - 8);
-    writeLength(out, end, length, this.littleEndian);
+    const { littleEndian } = this;
+    const low = (length % 0x2000_0000) * 8;
+    const high = Math.floor(length / 0x2000_0000);
+    for (let i = 0; i < 4; i++) {
+      const shift = littleEndian ? 8 * i : 24 - 8 * i;
+      out[end - 8 + i] = (littleEndian ? low : high) >>> shift;
+      out[end - 4 + i] = (littleEndian ? high : low) >>> shift;
+    }
   }
 }

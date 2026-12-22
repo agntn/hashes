@@ -1,21 +1,31 @@
 /** scrypt (RFC 7914): PBKDF2-HMAC-SHA256 around ROMix, whose BlockMix runs Salsa20/8. */
 import { InvalidOptionError } from "./errors.ts";
-import { assertBytes } from "./hasher.ts";
+import { assertBytes, assertParameterObject } from "./hasher.ts";
 import { pbkdf2 } from "./hmac.ts";
 import { Sha256Hasher } from "./sha2.ts";
 
 /** The largest cost or key length OpenSSL took, a C int, so a larger one stays an error. */
 const MAX_INTEGER = 0x7fff_ffff;
 
+/** Cost and output of one scrypt call. */
+export interface ScryptParameters {
+  /** CPU and memory cost, a power of 2. */
+  N: number;
+  /** Block size. */
+  r: number;
+  /** Parallelization. */
+  p: number;
+  /** Output bytes. */
+  keyLength: number;
+}
+
 /**
  * Holds the costs to RFC 7914 as OpenSSL did, before any memory is taken.
  *
- * @param N - CPU and memory cost.
- * @param r - Block size.
- * @param p - Parallelization.
- * @param keyLength - Output bytes.
+ * @param parameters - Costs and output length.
  */
-function assertCosts(N: number, r: number, p: number, keyLength: number): void {
+function assertCosts(parameters: Readonly<ScryptParameters>): void {
+  const { N, r, p, keyLength } = parameters;
   if (!Number.isInteger(N) || N < 2 || (N & (N - 1)) !== 0) {
     throw new InvalidOptionError("N", N, "must be a power of 2 and >= 2");
   }
@@ -182,9 +192,9 @@ function salsa20_8(x: Int32Array): void {
  * @param input - 32r words.
  * @param output - 32r words, not the same array as `input`.
  * @param x - Sixteen words of scratch.
- * @param r - Block size.
  */
-function blockMix(input: Int32Array, output: Int32Array, x: Int32Array, r: number): void {
+function blockMix(input: Int32Array, output: Int32Array, x: Int32Array): void {
+  const r = input.length / 32;
   x.set(input.subarray(32 * r - 16, 32 * r));
   for (let i = 0; i < 2 * r; i++) {
     for (let k = 0; k < 16; k++) x[k] = x[k]! ^ input[i * 16 + k]!;
@@ -198,25 +208,22 @@ function blockMix(input: Int32Array, output: Int32Array, x: Int32Array, r: numbe
  *
  * @param password - The password.
  * @param salt - The salt.
- * @param N - CPU and memory cost, a power of 2.
- * @param r - Block size.
- * @param p - Parallelization.
- * @param keyLength - Output bytes.
+ * @param parameters - Costs and output length.
  * @returns {Uint8Array} The derived key.
  */
 export function scrypt(
   password: Uint8Array,
   salt: Uint8Array,
-  N: number,
-  r: number,
-  p: number,
-  keyLength: number,
+  parameters: Readonly<ScryptParameters>,
 ): Uint8Array {
+  assertParameterObject(parameters);
+  const { N, r, p, keyLength } = parameters;
   assertBytes(password, "password");
   assertBytes(salt, "salt");
-  assertCosts(N, r, p, keyLength);
+  assertCosts({ N, r, p, keyLength });
   const words = 32 * r;
-  const b = pbkdf2(() => new Sha256Hasher(), password, salt, 1, p * 128 * r);
+  const sha256 = () => new Sha256Hasher();
+  const b = pbkdf2(sha256, password, { salt, iterations: 1, keyLength: p * 128 * r });
   const view = new DataView(b.buffer);
   const v = new Int32Array(words * N);
   let x = new Int32Array(words);
@@ -227,17 +234,17 @@ export function scrypt(
     for (let i = 0; i < words; i++) x[i] = view.getInt32(base + i * 4, true);
     for (let i = 0; i < N; i++) {
       v.set(x, i * words);
-      blockMix(x, y, scratch, r);
+      blockMix(x, y, scratch);
       [x, y] = [y, x];
     }
     for (let i = 0; i < N; i++) {
       // Integerify: the first word of the last sixteen, whose low bits pick a block below N.
       const j = x[words - 16]! & (N - 1);
       for (let k = 0, o = j * words; k < words; k++) x[k] = x[k]! ^ v[o + k]!;
-      blockMix(x, y, scratch, r);
+      blockMix(x, y, scratch);
       [x, y] = [y, x];
     }
     for (let i = 0; i < words; i++) view.setInt32(base + i * 4, x[i]!, true);
   }
-  return pbkdf2(() => new Sha256Hasher(), password, b, 1, keyLength);
+  return pbkdf2(sha256, password, { salt: b, iterations: 1, keyLength });
 }

@@ -83,7 +83,12 @@ export abstract class Kdf<Options extends HashOptions = HashOptions> extends Has
       assertOneRound(options, `${this.key} ${this.roundsNote}`);
       const encoding = outputEncoding(options);
       const { digest, reported } = this.derive(toBytes(input), options);
-      return encodeDigest(digest, this.key, "hash", encoding, reported);
+      return encodeDigest(digest, {
+        algorithm: this.key,
+        operation: "hash",
+        encoding,
+        options: reported,
+      });
     });
   }
 }

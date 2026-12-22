@@ -1,6 +1,6 @@
 /** SHA-2 (FIPS 180-4). SHA-512 stores the high half of each word first. */
 import { HashError, InvalidOptionError } from "./errors.ts";
-import { MerkleDamgard, assertBytes, viewOf, wordsToBytes } from "./hasher.ts";
+import { MerkleDamgard, assertBytes, bigEndianBytes, viewOf } from "./hasher.ts";
 import { compress512, pair512 } from "./sha512-runtime.ts";
 
 /** SHA-256 round constants. */
@@ -79,7 +79,7 @@ class Sha256BlockHasher extends Sha256Hasher {
   midstate(block: Uint8Array): Uint8Array {
     this.compress(viewOf(block), 0);
     const out = new Uint8Array(32);
-    wordsToBytes(this.state, out, 32, false);
+    bigEndianBytes(this.state, out, 32);
     return out;
   }
 }
@@ -215,7 +215,7 @@ class Sha256BitHasher extends Sha256Hasher {
     tailView.setUint32(tail.length - 4, bitLength % 0x1_0000_0000);
     for (let offset = 0; offset < tail.length; offset += 64) this.compress(tailView, offset);
     const out = new Uint8Array(32);
-    wordsToBytes(this.state, out, 32, false);
+    bigEndianBytes(this.state, out, 32);
     return out;
   }
 }

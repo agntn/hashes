@@ -1,6 +1,6 @@
 /** HMAC (RFC 2104) over any `Hasher`, and PBKDF2 (RFC 8018) and HKDF (RFC 5869) over HMAC. */
 import { InvalidOptionError } from "./errors.ts";
-import { type Hasher, assertBytes, createHasher } from "./hasher.ts";
+import { type Hasher, assertBytes, assertParameterObject, createHasher } from "./hasher.ts";
 
 /** A hash keyed for HMAC: the inner and outer states after their one padded key block each. */
 interface KeyedHmac {
@@ -42,24 +42,32 @@ export function hmac(create: () => Hasher, key: Uint8Array, message: Uint8Array)
   return outer.update(inner.update(message).digest()).digest();
 }
 
+/** Salt, cost and output of one PBKDF2 call. */
+export interface Pbkdf2Parameters {
+  /** The salt. */
+  salt: Uint8Array;
+  /** Iteration count, at least 1. */
+  iterations: number;
+  /** Output bytes. */
+  keyLength: number;
+}
+
 /**
  * Derives a key with PBKDF2-HMAC. The keyed states are built once and copied into two working
  * hashers on every iteration, so an iteration costs the blocks of the running value alone.
  *
  * @param create - Creates a fresh hasher of the underlying hash.
  * @param password - The password.
- * @param salt - The salt.
- * @param iterations - Iteration count, at least 1.
- * @param keyLength - Output bytes.
+ * @param parameters - Salt, iteration count and output length.
  * @returns {Uint8Array} The derived key.
  */
 export function pbkdf2(
   create: () => Hasher,
   password: Uint8Array,
-  salt: Uint8Array,
-  iterations: number,
-  keyLength: number,
+  parameters: Readonly<Pbkdf2Parameters>,
 ): Uint8Array {
+  assertParameterObject(parameters);
+  const { salt, iterations, keyLength } = parameters;
   assertBytes(password, "password");
   assertBytes(salt, "salt");
   for (const [name, value] of [
@@ -109,40 +117,54 @@ export function hkdfExtract(create: () => Hasher, salt: Uint8Array, ikm: Uint8Ar
   return hmac(create, salt, ikm);
 }
 
+/** Context and output of HKDF's expand step. */
+export interface HkdfExpandParameters {
+  /** Context that binds the output to its use, empty for none. */
+  info: Uint8Array;
+  /** Output bytes, at most 255 digests. */
+  keyLength: number;
+}
+
+/** Salt, context and output of one HKDF call. */
+export interface HkdfParameters extends HkdfExpandParameters {
+  /** The salt, empty for none. */
+  salt: Uint8Array;
+}
+
 /**
  * Runs the expand step of HKDF, which chains HMAC blocks keyed with the pseudorandom key.
  *
  * @param create - Creates a fresh hasher of the underlying hash.
  * @param prk - The pseudorandom key, usually from `hkdfExtract`.
- * @param info - Context that binds the output to its use, empty for none.
- * @param length - Output bytes, at most 255 digests.
+ * @param parameters - Context and output length.
  * @returns {Uint8Array} The output key material.
  */
 export function hkdfExpand(
   create: () => Hasher,
   prk: Uint8Array,
-  info: Uint8Array,
-  length: number,
+  parameters: Readonly<HkdfExpandParameters>,
 ): Uint8Array {
+  assertParameterObject(parameters);
+  const { info, keyLength } = parameters;
   assertBytes(prk, "prk");
   assertBytes(info, "info");
   const keyed = keyHmac(create, prk);
   const hashLength = keyed.inner.outputLength;
-  if (!Number.isSafeInteger(length) || length < 1 || length > 255 * hashLength) {
-    throw new InvalidOptionError("keyLength", length, `must be 1 to ${255 * hashLength} bytes`);
+  if (!Number.isSafeInteger(keyLength) || keyLength < 1 || keyLength > 255 * hashLength) {
+    throw new InvalidOptionError("keyLength", keyLength, `must be 1 to ${255 * hashLength} bytes`);
   }
   const inner = createHasher(create);
   const outer = createHasher(create);
   const block = new Uint8Array(hashLength);
   const counter = new Uint8Array(1);
-  const out = new Uint8Array(length);
-  for (let index = 1, offset = 0; offset < length; offset += hashLength, index++) {
+  const out = new Uint8Array(keyLength);
+  for (let index = 1, offset = 0; offset < keyLength; offset += hashLength, index++) {
     counter[0] = index;
     inner.load(keyed.inner);
     if (index > 1) inner.update(block);
     inner.update(info).update(counter).digestInto(block);
     outer.load(keyed.outer).update(block).digestInto(block);
-    out.set(block.subarray(0, Math.min(hashLength, length - offset)), offset);
+    out.set(block.subarray(0, Math.min(hashLength, keyLength - offset)), offset);
   }
   return out;
 }
@@ -152,17 +174,14 @@ export function hkdfExpand(
  *
  * @param create - Creates a fresh hasher of the underlying hash.
  * @param ikm - The input key material, such as a shared secret.
- * @param salt - The salt, empty for none.
- * @param info - Context that binds the output to its use, empty for none.
- * @param length - Output bytes, at most 255 digests.
+ * @param parameters - Salt, context and output length.
  * @returns {Uint8Array} The derived key.
  */
 export function hkdf(
   create: () => Hasher,
   ikm: Uint8Array,
-  salt: Uint8Array,
-  info: Uint8Array,
-  length: number,
+  parameters: Readonly<HkdfParameters>,
 ): Uint8Array {
-  return hkdfExpand(create, hkdfExtract(create, salt, ikm), info, length);
+  assertParameterObject(parameters);
+  return hkdfExpand(create, hkdfExtract(create, parameters.salt, ikm), parameters);
 }

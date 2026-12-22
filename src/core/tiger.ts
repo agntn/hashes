@@ -23,6 +23,8 @@ const IV = /* @__PURE__ */ new Int32Array([
 const A = 0;
 const B = 2;
 const C = 4;
+/** Where a, b and c of a round sit in `W`: three entries from its turn on, roles traded each turn. */
+const ROLES = /* @__PURE__ */ Uint8Array.from({ length: 12 }, (_, i) => 2 * (i % 3));
 /** Where the eight key words start in `W`. */
 const X = 6;
 const [X0, X1, X2, X3, X4, X5, X6, X7] = [X, X + 2, X + 4, X + 6, X + 8, X + 10, X + 12, X + 14];
@@ -93,13 +95,14 @@ function slot(box: number, half: number, shift: number): number {
  * One round: c takes a key word, then its even bytes pick the S-box words a loses and its odd
  * bytes the ones b gains, before b is multiplied.
  *
- * @param a - Where a sits in `W`, in this round's role.
- * @param b - Where b sits.
- * @param c - Where c sits.
+ * @param turn - Where the round's a sits in `ROLES`, b and c after it.
  * @param x - Where the key word sits.
  * @param factor - The pass's multiplier.
  */
-function round(a: number, b: number, c: number, x: number, factor: number): void {
+function round(turn: number, x: number, factor: number): void {
+  const a = ROLES[turn]!;
+  const b = ROLES[turn + 1]!;
+  const c = ROLES[turn + 2]!;
   const low = W[c]! ^ W[x]!;
   const high = W[c + 1]! ^ W[x + 1]!;
   W[c] = low;
@@ -120,20 +123,11 @@ function round(a: number, b: number, c: number, x: number, factor: number): void
 /**
  * Eight rounds, one per key word, the registers trading roles after each.
  *
- * @param a - Where the pass's a sits in `W`.
- * @param b - Where its b sits.
- * @param c - Where its c sits.
+ * @param turn - Where the pass starts in `ROLES`.
  * @param factor - 5, 7, then 9.
  */
-function pass(a: number, b: number, c: number, factor: number): void {
-  round(a, b, c, X0, factor);
-  round(b, c, a, X1, factor);
-  round(c, a, b, X2, factor);
-  round(a, b, c, X3, factor);
-  round(b, c, a, X4, factor);
-  round(c, a, b, X5, factor);
-  round(a, b, c, X6, factor);
-  round(b, c, a, X7, factor);
+function pass(turn: number, factor: number): void {
+  for (let i = 0; i < 8; i++) round(turn + i, X + 2 * i, factor);
 }
 
 /**
@@ -216,11 +210,11 @@ function compress(state: Int32Array, block: Uint8Array, offset: number): void {
     W[X + i] = block[at]! | (block[at + 1]! << 8) | (block[at + 2]! << 16) | (block[at + 3]! << 24);
   }
   W.set(state);
-  pass(A, B, C, 5);
+  pass(0, 5);
   schedule();
-  pass(C, A, B, 7);
+  pass(2, 7);
   schedule();
-  pass(B, C, A, 9);
+  pass(1, 9);
   W[A] = W[A]! ^ state[0]!;
   W[A + 1] = W[A + 1]! ^ state[1]!;
   sub(B, state[2]!, state[3]!);

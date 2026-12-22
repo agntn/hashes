@@ -423,11 +423,15 @@ function fitKey(fit: Fit): string {
  *
  * @param name - The option, for the error.
  * @param value - Its value.
- * @param minimum - Smallest value.
- * @param maximum - Largest value.
+ * @param range - Smallest and largest value.
  * @returns {number} The value.
  */
-function wholeNumber(name: string, value: number, minimum: number, maximum: number): number {
+function wholeNumber(
+  name: string,
+  value: number,
+  range: readonly [minimum: number, maximum: number],
+): number {
+  const [minimum, maximum] = range;
   if (!Number.isInteger(value) || value < minimum || value > maximum) {
     throw new InvalidOptionError(
       name,
@@ -721,8 +725,8 @@ function digestNames(targets: readonly SearchTarget[]): string[] {
 function searchGroups(targets: readonly SearchTarget[], options: SearchDigestOptions): Group[] {
   const names = digestNames(targets);
   const words = wordList(options.words);
-  const maxWords = wholeNumber("maxWords", options.maxWords ?? words.length, 1, words.length);
-  const minWords = wholeNumber("minWords", options.minWords ?? 1, 1, maxWords);
+  const maxWords = wholeNumber("maxWords", options.maxWords ?? words.length, [1, words.length]);
+  const minWords = wholeNumber("minWords", options.minWords ?? 1, [1, maxWords]);
   const keys = targets.map((target) => fitKey(fitOf(target)));
   const distinctKeys = [...new Set(keys)];
   const firsts = distinctKeys.map((key) => keys.indexOf(key));
@@ -740,7 +744,7 @@ function searchGroups(targets: readonly SearchTarget[], options: SearchDigestOpt
     maxWords,
     joiners: distinct("joiners", options.joiners ?? SEARCH_JOINERS),
     cases,
-    rounds: wholeNumber("rounds", options.rounds ?? 1, 1, Number.MAX_SAFE_INTEGER),
+    rounds: wholeNumber("rounds", options.rounds ?? 1, [1, Number.MAX_SAFE_INTEGER]),
     chains: distinct("chains", options.chains ?? SEARCH_CHAINS, SEARCH_CHAINS),
   };
   return distinctKeys.map((key, index) => {
@@ -788,23 +792,20 @@ function digestOf(reading: Reading, bytes: Uint8Array): Uint8Array {
  *
  * @param candidate - The text and how it was made.
  * @param reading - The algorithm.
- * @param rounds - How many times it was hashed.
- * @param chain - What each round after the first hashed.
+ * @param hashed - How many times it was hashed, and what each round after the first hashed.
  * @returns {DigestRecipe} The recipe.
  */
 function recipeOf(
   candidate: Candidate,
   reading: Reading,
-  rounds: number,
-  chain?: SearchChain,
+  hashed: Pick<DigestRecipe, "rounds" | "chain">,
 ): DigestRecipe {
   const { parameters } = reading;
   return {
     ...candidate,
     algorithm: reading.hash.name(),
     ...(parameters && { parameters }),
-    rounds,
-    ...(chain && { chain }),
+    ...hashed,
   };
 }
 
@@ -973,12 +974,12 @@ class Search {
     const input = toBytes(candidate.input);
     if (!this.#next(input.length)) return "limit";
     const first = digestOf(reading, input);
-    this.#record(groups, first, () => recipeOf(candidate, reading, 1));
+    this.#record(groups, first, () => recipeOf(candidate, reading, { rounds: 1 }));
     const { scope } = this.#groups[0]!;
     if (scope.rounds === 1) return undefined;
     for (const chain of chainsFor(scope, reading.textOnly)) {
       if (!this.#wanted(groups)) return undefined;
-      if (this.#chain(candidate, shared, first, chain) === "limit") return "limit";
+      if (this.#chain(candidate, shared, { first, chain }) === "limit") return "limit";
     }
     return undefined;
   }
@@ -988,24 +989,23 @@ class Search {
    *
    * @param candidate - The text and its recipe.
    * @param shared - The algorithm and the groups that try it.
-   * @param first - The first round's digest.
-   * @param chain - What each next round hashes.
+   * @param start - The first round's digest, and what each next round hashes.
    * @returns {"limit" | undefined} `limit` when the limit ended it.
    */
   #chain(
     candidate: Candidate,
     shared: Shared,
-    first: Uint8Array,
-    chain: SearchChain,
+    start: Readonly<{ first: Uint8Array; chain: SearchChain }>,
   ): "limit" | undefined {
     const { reading, groups } = shared;
+    const { first, chain } = start;
     const { rounds } = this.#groups[0]!.scope;
     let digest = first;
     for (let round = 2; round <= rounds && this.#wanted(groups); round++) {
       if (!this.#next(chain === "bytes" ? digest.length : digest.length * 2)) return "limit";
       digest = nextRound(reading, digest, chain);
-      const reached = round;
-      this.#record(groups, digest, () => recipeOf(candidate, reading, reached, chain));
+      const hashed = { rounds: round, chain };
+      this.#record(groups, digest, () => recipeOf(candidate, reading, hashed));
     }
     return undefined;
   }
@@ -1022,9 +1022,10 @@ function runSearch(
   targets: readonly SearchTarget[],
   options: SearchDigestOptions,
 ): { run: SearchRun; groups: Group[] } {
-  if (options.limit !== undefined) wholeNumber("limit", options.limit, 1, Number.MAX_SAFE_INTEGER);
+  if (options.limit !== undefined)
+    wholeNumber("limit", options.limit, [1, Number.MAX_SAFE_INTEGER]);
   if (options.byteLimit !== undefined) {
-    wholeNumber("byteLimit", options.byteLimit, 1, Number.MAX_SAFE_INTEGER);
+    wholeNumber("byteLimit", options.byteLimit, [1, Number.MAX_SAFE_INTEGER]);
   }
   const groups = searchGroups(targets, options);
   return { run: new Search(targets, groups, options).run(), groups };

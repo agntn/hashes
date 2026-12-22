@@ -625,13 +625,15 @@ describe("hashes MCP server", () => {
   it("checks a KDF's keyLength fix at its floor costs, never at the caller's", () => {
     const argon2 = { salt: "00".repeat(16), memory: 2 ** 22, iterations: 1e6, parallelism: 8192 };
 
-    expect(lengthFixes(create("pbkdf2"), { salt: "00", iterations: 1e9 }, 64, 32)).toEqual([
-      { keyLength: 32 },
+    expect(
+      lengthFixes(create("pbkdf2"), { salt: "00", iterations: 1e9 }, { actual: 64, expected: 32 }),
+    ).toEqual([{ keyLength: 32 }]);
+    expect(
+      lengthFixes(create("scrypt"), { salt: "00", N: 2 ** 20, r: 8 }, { actual: 64, expected: 32 }),
+    ).toEqual([{ keyLength: 32 }]);
+    expect(lengthFixes(create("argon2id"), argon2, { actual: 32, expected: 64 })).toEqual([
+      { keyLength: 64 },
     ]);
-    expect(lengthFixes(create("scrypt"), { salt: "00", N: 2 ** 20, r: 8 }, 64, 32)).toEqual([
-      { keyLength: 32 },
-    ]);
-    expect(lengthFixes(create("argon2id"), argon2, 32, 64)).toEqual([{ keyLength: 64 }]);
   });
 
   it("checks a KDF without floorCosts at the caller's costs", () => {
@@ -660,7 +662,9 @@ describe("hashes MCP server", () => {
       }
     }
 
-    expect(lengthFixes(new Five(), { iterations: 5 }, 32, 16)).toEqual([{ keyLength: 16 }]);
+    expect(lengthFixes(new Five(), { iterations: 5 }, { actual: 32, expected: 16 })).toEqual([
+      { keyLength: 16 },
+    ]);
   });
 
   it("names a list's length mismatch only when every input gave the same length", () => {

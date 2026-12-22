@@ -1,6 +1,16 @@
 /** OpenSSL's EVP_BytesToKey, behind `openssl enc` without `-pbkdf2` and CryptoJS's EvpKDF. */
 import { InvalidOptionError } from "./errors.ts";
-import { type Hasher, assertBytes, createHasher } from "./hasher.ts";
+import { type Hasher, assertBytes, assertParameterObject, createHasher } from "./hasher.ts";
+
+/** Salt, cost and output of one EVP_BytesToKey call. */
+export interface EvpBytesToKeyParameters {
+  /** The salt, 8 bytes in OpenSSL, empty for none. */
+  salt: Uint8Array;
+  /** Hash passes per block, at least 1. */
+  iterations: number;
+  /** Bytes to derive, the key and then the IV. */
+  length: number;
+}
 
 /**
  * Derives bytes the way OpenSSL's EVP_BytesToKey does: each block hashes the one before it, the
@@ -8,18 +18,16 @@ import { type Hasher, assertBytes, createHasher } from "./hasher.ts";
  *
  * @param create - Creates a fresh hasher of the digest, `Md5Hasher` for `openssl enc` before 1.1.0.
  * @param password - The password.
- * @param salt - The salt, 8 bytes in OpenSSL, empty for none.
- * @param iterations - Hash passes per block, at least 1.
- * @param length - Bytes to derive, the key and then the IV.
+ * @param parameters - Salt, passes per block and bytes to derive.
  * @returns {Uint8Array} The derived bytes.
  */
 export function evpBytesToKey(
   create: () => Hasher,
   password: Uint8Array,
-  salt: Uint8Array,
-  iterations: number,
-  length: number,
+  parameters: Readonly<EvpBytesToKeyParameters>,
 ): Uint8Array {
+  assertParameterObject(parameters);
+  const { salt, iterations, length } = parameters;
   assertBytes(password, "password");
   assertBytes(salt, "salt");
   for (const [name, value] of [

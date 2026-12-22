@@ -19,7 +19,7 @@ function selectCompressor(): typeof compressTS {
   /** Stop short of the schedule at byte 192. */
   const scratch = new Int32Array(memory.buffer, 0, 48);
   const chain = scratch.subarray(0, 16);
-  return (state, words, counter, last) => {
+  return (state, words, { counter, last }) => {
     chain.set(state);
     scratch.set(words, 16);
     run(counter, last ? -1 : 0);
@@ -98,7 +98,7 @@ export class Blake2bHasher extends Blake2 {
   protected compress(counter: number, last: boolean): void {
     if (!LITTLE_ENDIAN) readHalves(this.block, this.words);
     compress ??= LITTLE_ENDIAN ? selectCompressor() : compressTS;
-    compress(this.state, this.words, counter, last);
+    compress(this.state, this.words, { counter, last });
   }
 }
 

@@ -23,7 +23,11 @@ describe("PBKDF2-HMAC-SHA512", () => {
     const run = vi.spyOn(iterationKernel(true)!, "iterate");
     try {
       const expected = pbkdf2Sync(a.password, a.salt, 17, 65, "sha512").toString("hex");
-      const custom = pbkdf2(() => new Sha512Hasher(), a.password, a.salt, 17, 65);
+      const custom = pbkdf2(() => new Sha512Hasher(), a.password, {
+        salt: a.salt,
+        iterations: 17,
+        keyLength: 65,
+      });
       expect(custom.toHex()).toBe(expected);
       expect(run).not.toHaveBeenCalled();
       const options = { iterations: 17, keyLength: 65, salt: "" };

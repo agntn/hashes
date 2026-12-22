@@ -55,9 +55,18 @@ export {
   type Crc32Variant,
   type Crc64Variant,
 } from "./crc.ts";
-export { evpBytesToKey } from "./evp.ts";
-export { scrypt } from "./scrypt.ts";
-export { hkdf, hkdfExpand, hkdfExtract, hmac, pbkdf2 } from "./hmac.ts";
+export { evpBytesToKey, type EvpBytesToKeyParameters } from "./evp.ts";
+export { scrypt, type ScryptParameters } from "./scrypt.ts";
+export {
+  hkdf,
+  hkdfExpand,
+  hkdfExtract,
+  hmac,
+  pbkdf2,
+  type HkdfExpandParameters,
+  type HkdfParameters,
+  type Pbkdf2Parameters,
+} from "./hmac.ts";
 export {
   Keccak256Hasher,
   Sha3_256Hasher,

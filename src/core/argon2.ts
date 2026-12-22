@@ -1,7 +1,7 @@
 /** Argon2 (RFC 9106), version 0x13: Argon2d, Argon2i and Argon2id over BLAKE2b. */
 import { Blake2bHasher } from "./blake2b.ts";
 import { InvalidOptionError } from "./errors.ts";
-import { assertBytes } from "./hasher.ts";
+import { assertBytes, assertParameterObject } from "./hasher.ts";
 
 /** Cost and output of one Argon2 call. */
 export interface Argon2Parameters {
@@ -36,9 +36,7 @@ const MAX_UINT32 = 0xffff_ffff;
  * @param parameters - Cost, output and the optional inputs.
  */
 function assertParameters(parameters: Readonly<Argon2Parameters>): void {
-  if (typeof parameters !== "object" || parameters === null) {
-    throw new InvalidOptionError("parameters", parameters, "must be an object");
-  }
+  assertParameterObject(parameters);
   const { memory, parallelism } = parameters;
   for (const [name, floor, ceiling] of BOUNDS) {
     const value = parameters[name];
@@ -127,24 +125,38 @@ function mulHigh(a: number, b: number): number {
 }
 
 /**
+ * Where the a, b, c and d of every GB sit in a block, each by its low half. P runs over eight rows
+ * of sixteen words, then over eight columns of pairs, with eight GBs a line: four down, four
+ * diagonal.
+ */
+const MIXES = /* @__PURE__ */ Uint8Array.from({ length: 512 }, (_, i) => {
+  const line = (i >> 5) & 7;
+  const mixer = (i >> 2) & 7;
+  const row = i & 3;
+  const k = 4 * row + ((mixer + (mixer < 4 ? 0 : row)) & 3);
+  return 2 * (i < 256 ? 16 * line + k : 2 * line + 16 * (k >> 1) + (k & 1));
+});
+
+/**
  * GB with BlaMka's multiply, a = a + b + 2 * lo(a) * lo(b) and so on, rotating by 32, 24, 16, 63.
- * Word `i` of `v` is a low half at `2 * i` and a high half after it.
+ * The high half of a word follows its low half.
  *
  * @param v - The block being permuted.
- * @param a - Index of a.
- * @param b - Index of b.
- * @param c - Index of c.
- * @param d - Index of d.
+ * @param at - Where the four words are listed in `MIXES`.
  */
-function mix(v: Uint32Array, a: number, b: number, c: number, d: number): void {
-  let al = v[2 * a]!;
-  let ah = v[2 * a + 1]!;
-  let bl = v[2 * b]!;
-  let bh = v[2 * b + 1]!;
-  let cl = v[2 * c]!;
-  let ch = v[2 * c + 1]!;
-  let dl = v[2 * d]!;
-  let dh = v[2 * d + 1]!;
+function mix(v: Uint32Array, at: number): void {
+  const a = MIXES[at]!;
+  const b = MIXES[at + 1]!;
+  const c = MIXES[at + 2]!;
+  const d = MIXES[at + 3]!;
+  let al = v[a]!;
+  let ah = v[a + 1]!;
+  let bl = v[b]!;
+  let bh = v[b + 1]!;
+  let cl = v[c]!;
+  let ch = v[c + 1]!;
+  let dl = v[d]!;
+  let dh = v[d + 1]!;
   let sum = 0;
   let product = 0;
   let t = 0;
@@ -185,67 +197,37 @@ function mix(v: Uint32Array, a: number, b: number, c: number, d: number): void {
   bl = ((t << 1) | (bh >>> 31)) >>> 0;
   bh = ((bh << 1) | (t >>> 31)) >>> 0;
 
-  v[2 * a] = al;
-  v[2 * a + 1] = ah;
-  v[2 * b] = bl;
-  v[2 * b + 1] = bh;
-  v[2 * c] = cl;
-  v[2 * c + 1] = ch;
-  v[2 * d] = dl;
-  v[2 * d + 1] = dh;
+  v[a] = al;
+  v[a + 1] = ah;
+  v[b] = bl;
+  v[b + 1] = bh;
+  v[c] = cl;
+  v[c + 1] = ch;
+  v[d] = dl;
+  v[d + 1] = dh;
 }
 
 /**
- * P, the permutation of sixteen 64-bit words, taken at word indices `i0` to `i15` of `v`.
+ * R = X ^ Y, what G starts from.
  *
- * @param v - The block being permuted.
- * @param i - The sixteen word indices.
+ * @param r - Where R goes.
+ * @param x - The block X.
+ * @param y - The block Y.
  */
-function permute(v: Uint32Array, i: readonly number[]): void {
-  mix(v, i[0]!, i[4]!, i[8]!, i[12]!);
-  mix(v, i[1]!, i[5]!, i[9]!, i[13]!);
-  mix(v, i[2]!, i[6]!, i[10]!, i[14]!);
-  mix(v, i[3]!, i[7]!, i[11]!, i[15]!);
-  mix(v, i[0]!, i[5]!, i[10]!, i[15]!);
-  mix(v, i[1]!, i[6]!, i[11]!, i[12]!);
-  mix(v, i[2]!, i[7]!, i[8]!, i[13]!);
-  mix(v, i[3]!, i[4]!, i[9]!, i[14]!);
-}
-
-/** The word indices P runs on: eight rows of sixteen words, then eight columns of pairs. */
-const ROWS: readonly (readonly number[])[] = /* @__PURE__ */ Array.from({ length: 8 }, (_, row) =>
-  Array.from({ length: 16 }, (_, k) => 16 * row + k),
-);
-const COLUMNS: readonly (readonly number[])[] = /* @__PURE__ */ Array.from(
-  { length: 8 },
-  (_, column) => Array.from({ length: 16 }, (_, k) => 2 * column + 16 * (k >> 1) + (k & 1)),
-);
-
-/**
- * G: P over the rows, then the columns, of R = X ^ Y, XORed back with R. With `xor` the result
- * also keeps what `out` held, as every pass after the first does.
- *
- * @param x - First input block.
- * @param y - Second input block.
- * @param out - Output block, which may share memory with neither input.
- * @param r - 256 words of scratch.
- * @param xor - Whether to keep what `out` held.
- */
-function compress(
-  x: Uint32Array,
-  y: Uint32Array,
-  out: Uint32Array,
-  r: Uint32Array,
-  xor: boolean,
-): void {
+function xorBlocks(r: Uint32Array, x: Uint32Array, y: Uint32Array): void {
   for (let k = 0; k < BLOCK_WORDS; k++) r[k] = x[k]! ^ y[k]!;
-  if (xor) {
-    for (let k = 0; k < BLOCK_WORDS; k++) out[k] = out[k]! ^ r[k]!;
-  } else {
-    out.set(r);
-  }
-  for (const row of ROWS) permute(r, row);
-  for (const column of COLUMNS) permute(r, column);
+}
+
+/**
+ * G: P over the rows, then the columns, of R = X ^ Y, XORed back with R. The result keeps what
+ * `out` held, as every pass after the first asks; the first writes over zeros.
+ *
+ * @param r - R, which P then overwrites.
+ * @param out - Output block.
+ */
+function compress(r: Uint32Array, out: Uint32Array): void {
+  for (let k = 0; k < BLOCK_WORDS; k++) out[k] = out[k]! ^ r[k]!;
+  for (let at = 0; at < MIXES.length; at += 4) mix(r, at);
   for (let k = 0; k < BLOCK_WORDS; k++) out[k] = out[k]! ^ r[k]!;
 }
 
@@ -262,25 +244,27 @@ interface Matrix {
   readonly input: Uint32Array;
   readonly address: Uint32Array;
   readonly scratch: Uint32Array;
-  /** An all-zero block, the first input of G in the address generator. */
-  readonly zero: Uint32Array;
+}
+
+/** What one call hashes, and with which variant. */
+interface Inputs {
+  /** The variant number y. */
+  readonly type: number;
+  /** The password P. */
+  readonly password: Uint8Array;
+  /** The salt S, at least 8 bytes. */
+  readonly salt: Uint8Array;
 }
 
 /**
  * H0, the first hash: the parameters, the variant and every input with its length.
  *
- * @param type - The variant number y.
- * @param password - The password P.
- * @param salt - The salt S.
+ * @param inputs - Variant, password and salt.
  * @param parameters - Cost, output and the optional inputs.
  * @returns {Uint8Array} 64 bytes, then eight zero bytes for the block and lane numbers.
  */
-function firstHash(
-  type: number,
-  password: Uint8Array,
-  salt: Uint8Array,
-  parameters: Readonly<Argon2Parameters>,
-): Uint8Array {
+function firstHash(inputs: Inputs, parameters: Readonly<Argon2Parameters>): Uint8Array {
+  const { type, password, salt } = inputs;
   const { memory, iterations, parallelism, keyLength } = parameters;
   const h0 = new Blake2bHasher(64);
   for (const value of [parallelism, keyLength, memory, iterations, VERSION, type]) {
@@ -328,10 +312,14 @@ function fillFirstBlocks(matrix: Readonly<Matrix>, seed: Uint8Array): void {
  * @param matrix - The memory, whose `address` block gets the pairs.
  */
 function nextAddresses(matrix: Readonly<Matrix>): void {
-  const { input, address, scratch, zero } = matrix;
+  const { input, address, scratch } = matrix;
   input[12] = (input[12]! + 1) >>> 0;
-  compress(zero, input, address, scratch, false);
-  compress(zero, address.slice(), address, scratch, false);
+  /* X is a zero block both times, which leaves R equal to Y. */
+  for (const y of [input, address]) {
+    scratch.set(y);
+    address.fill(0);
+    compress(scratch, address);
+  }
 }
 
 /**
@@ -339,16 +327,16 @@ function nextAddresses(matrix: Readonly<Matrix>): void {
  *
  * @param matrix - The memory.
  * @param position - Pass, slice and index in the segment.
- * @param sameLane - Whether the reference lane is the current one.
- * @param j1 - The low word of the pseudo-random pair.
+ * @param pick - Whether the reference lane is the current one, and J1, the low word of the
+ *   pseudo-random pair.
  * @returns {number} The column of the reference block.
  */
 function referenceColumn(
   matrix: Readonly<Matrix>,
   position: Readonly<{ pass: number; slice: number; index: number }>,
-  sameLane: boolean,
-  j1: number,
+  pick: Readonly<{ sameLane: boolean; j1: number }>,
 ): number {
+  const { sameLane, j1 } = pick;
   const { segmentLength, laneLength } = matrix;
   const { pass, slice, index } = position;
   const finished = pass === 0 ? slice * segmentLength : laneLength - segmentLength;
@@ -358,16 +346,22 @@ function referenceColumn(
   return (start + relative) % laneLength;
 }
 
+/** One lane within one slice of one pass. */
+interface Segment {
+  readonly pass: number;
+  readonly slice: number;
+  readonly lane: number;
+}
+
 /**
  * Starts the address generator of a segment that reads memory independently of the data.
  *
  * @param matrix - The memory.
- * @param pass - The pass.
- * @param slice - The slice.
- * @param lane - The lane.
+ * @param segment - The segment.
  * @returns {boolean} Whether this segment takes its references from the generator.
  */
-function startAddresses(matrix: Readonly<Matrix>, pass: number, slice: number, lane: number) {
+function startAddresses(matrix: Readonly<Matrix>, segment: Segment): boolean {
+  const { pass, slice, lane } = segment;
   const { type, input } = matrix;
   if (type !== ARGON2I && !(type === ARGON2ID && pass === 0 && slice < 2)) return false;
   const blockCount = matrix.laneLength * matrix.parallelism;
@@ -394,9 +388,8 @@ function referenceBlock(
   const pair = previous < 0 ? matrix.address : matrix.blocks;
   const at = previous < 0 ? 2 * (index % 128) : previous * BLOCK_WORDS;
   const refLane = pass === 0 && slice === 0 ? lane : pair[at + 1]! % matrix.parallelism;
-  return (
-    refLane * matrix.laneLength + referenceColumn(matrix, position, refLane === lane, pair[at]!)
-  );
+  const column = referenceColumn(matrix, position, { sameLane: refLane === lane, j1: pair[at]! });
+  return refLane * matrix.laneLength + column;
 }
 
 /**
@@ -414,13 +407,12 @@ function block(blocks: Uint32Array, index: number): Uint32Array {
  * Computes one segment: the blocks of one lane within one slice of one pass.
  *
  * @param matrix - The memory.
- * @param pass - The pass.
- * @param slice - The slice.
- * @param lane - The lane.
+ * @param segment - The segment.
  */
-function fillSegment(matrix: Readonly<Matrix>, pass: number, slice: number, lane: number): void {
-  const { segmentLength, laneLength, blocks } = matrix;
-  const independent = startAddresses(matrix, pass, slice, lane);
+function fillSegment(matrix: Readonly<Matrix>, segment: Segment): void {
+  const { pass, slice, lane } = segment;
+  const { segmentLength, laneLength, blocks, scratch } = matrix;
+  const independent = startAddresses(matrix, segment);
   const start = pass === 0 && slice === 0 ? 2 : 0;
   for (let index = start; index < segmentLength; index++) {
     const column = slice * segmentLength + index;
@@ -429,31 +421,20 @@ function fillSegment(matrix: Readonly<Matrix>, pass: number, slice: number, lane
     if (independent && index % 128 === 0 && index > start) nextAddresses(matrix);
     const position = { pass, slice, lane, index };
     const reference = referenceBlock(matrix, position, independent ? -1 : previous);
-    compress(
-      block(blocks, previous),
-      block(blocks, reference),
-      block(blocks, current),
-      matrix.scratch,
-      pass > 0,
-    );
+    xorBlocks(scratch, block(blocks, previous), block(blocks, reference));
+    compress(scratch, block(blocks, current));
   }
 }
 
 /**
  * Derives a key with one Argon2 variant.
  *
- * @param type - The variant number y.
- * @param password - The password P.
- * @param salt - The salt S, at least 8 bytes.
+ * @param inputs - Variant, password and salt.
  * @param parameters - Cost, output and the optional inputs.
  * @returns {Uint8Array} The tag.
  */
-function argon2(
-  type: number,
-  password: Uint8Array,
-  salt: Uint8Array,
-  parameters: Readonly<Argon2Parameters>,
-): Uint8Array {
+function argon2(inputs: Inputs, parameters: Readonly<Argon2Parameters>): Uint8Array {
+  const { type, password, salt } = inputs;
   assertBytes(password, "password");
   assertBytes(salt, "salt");
   if (salt.length < 8) {
@@ -473,12 +454,11 @@ function argon2(
     input: new Uint32Array(BLOCK_WORDS),
     address: new Uint32Array(BLOCK_WORDS),
     scratch: new Uint32Array(BLOCK_WORDS),
-    zero: new Uint32Array(BLOCK_WORDS),
   };
-  fillFirstBlocks(matrix, firstHash(type, password, salt, parameters));
+  fillFirstBlocks(matrix, firstHash(inputs, parameters));
   for (let pass = 0; pass < iterations; pass++) {
     for (let slice = 0; slice < SYNC_POINTS; slice++) {
-      for (let lane = 0; lane < parallelism; lane++) fillSegment(matrix, pass, slice, lane);
+      for (let lane = 0; lane < parallelism; lane++) fillSegment(matrix, { pass, slice, lane });
     }
   }
   const last = new Uint32Array(BLOCK_WORDS);
@@ -507,7 +487,7 @@ export function argon2id(
   salt: Uint8Array,
   parameters: Readonly<Argon2Parameters>,
 ): Uint8Array {
-  return argon2(ARGON2ID, password, salt, parameters);
+  return argon2({ type: ARGON2ID, password, salt }, parameters);
 }
 
 /**
@@ -524,7 +504,7 @@ export function argon2i(
   salt: Uint8Array,
   parameters: Readonly<Argon2Parameters>,
 ): Uint8Array {
-  return argon2(ARGON2I, password, salt, parameters);
+  return argon2({ type: ARGON2I, password, salt }, parameters);
 }
 
 /**
@@ -541,5 +521,5 @@ export function argon2d(
   salt: Uint8Array,
   parameters: Readonly<Argon2Parameters>,
 ): Uint8Array {
-  return argon2(ARGON2D, password, salt, parameters);
+  return argon2({ type: ARGON2D, password, salt }, parameters);
 }

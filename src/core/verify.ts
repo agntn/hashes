@@ -165,32 +165,31 @@ export function prefixOdds(bits: number): string {
 
 /**
  * Lists the single option changes, HAVAL's `bits`, a KDF's `keyLength` or a SHAKE's `outputLength`,
- * that give `length`.
+ * that give the expected length.
  * Each runs once on empty input, a KDF at its `floorCosts` if it has them, and counts if taken.
  *
  * @param hash - The algorithm.
  * @param options - The options the digest was computed with.
- * @param actual - Bytes those options give.
- * @param length - Bytes the expected digest has.
+ * @param lengths - Bytes those options give, and bytes the expected digest has.
  * @returns {Array<Record<string, number | string>>} Each change that fits, one option apiece.
  */
 export function lengthFixes(
   hash: Hash,
   options: Readonly<Record<string, unknown>>,
-  actual: number,
-  length: number,
+  lengths: Readonly<{ actual: number; expected: number }>,
 ): Array<Record<string, number | string>> {
+  const { actual, expected } = lengths;
   const info = hash.info();
   const candidates =
     hash instanceof Kdf
-      ? keyLengthCandidates(info, options, actual, length)
-      : choiceCandidates(info, options, length);
+      ? keyLengthCandidates(info, options, expected - actual)
+      : choiceCandidates(info, options, expected);
   const base = Object.fromEntries(
     Object.entries(options).filter(([name]) => name !== "rounds" && name !== "chain"),
   );
   const floor = hash instanceof Kdf ? (hash.floorCosts ?? {}) : {};
   return candidates.filter((candidate) =>
-    givesLength(hash, { ...base, ...floor, ...candidate }, length),
+    givesLength(hash, { ...base, ...floor, ...candidate }, expected),
   );
 }
 
@@ -222,19 +221,17 @@ function choiceCandidates(
  *
  * @param info - The KDF's metadata.
  * @param options - The options it ran with.
- * @param actual - Bytes they gave.
- * @param length - Bytes wanted.
+ * @param difference - Bytes missing, negative for bytes too many.
  * @returns {Array<Record<string, number>>} The `keyLength` to try, or nothing without one.
  */
 function keyLengthCandidates(
   info: AlgorithmInfo,
   options: Readonly<Record<string, unknown>>,
-  actual: number,
-  length: number,
+  difference: number,
 ): Array<Record<string, number>> {
   const declared = info.options.find((option) => option.name === "keyLength");
   if (declared === undefined) return [];
-  const keyLength = Number(options.keyLength ?? declared.default) + length - actual;
+  const keyLength = Number(options.keyLength ?? declared.default) + difference;
   return keyLength >= 1 ? [{ keyLength }] : [];
 }
 
