@@ -1,10 +1,18 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempDisposableSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import { builtinAlgorithms, create } from "../src/index.ts";
 
@@ -40,14 +48,19 @@ function countsBefore(file: string, noun: string): number[] {
 }
 
 describe("docs site", () => {
-  it("listens on localhost without a host override", async () => {
-    const env = { ...process.env, CI: "1", NO_COLOR: "1" };
+  it("listens on localhost when the cached hostname is an object", async () => {
+    using app = mkdtempDisposableSync(join(fileURLToPath(docs), ".host-test-"));
+    const cache = join(app.path, "node_modules/.cache/nuxt");
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, "dev-server.json"), '{"hostname":{}}');
+    writeFileSync(join(app.path, "nuxt.config.ts"), "export default {}");
+    const env = { ...process.env, CI: "1", NO_COLOR: "1", NUXT_DEV_EAGER_LISTEN: "1" };
     for (const key of ["HOST", "NUXT_HOST", "NITRO_HOST"]) Reflect.deleteProperty(env, key);
     const server = spawn(
       process.execPath,
-      ["node_modules/nuxt/bin/nuxt.mjs", "dev", "--no-fork", "--port", "0"],
+      ["../node_modules/nuxt/bin/nuxt.mjs", "dev", "--no-fork", "--port", "0"],
       {
-        cwd: docs,
+        cwd: app.path,
         env,
         stdio: ["ignore", "pipe", "inherit"],
         timeout: 15_000,
