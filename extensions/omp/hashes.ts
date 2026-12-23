@@ -35,14 +35,14 @@ export function preview(value: unknown): string {
 }
 
 /**
- * Names the algorithm and previews the input. The HMAC key stays off the terminal.
+ * Names the algorithm and previews the input or counts a list. The HMAC key stays off the terminal.
  *
  * @param args - Call arguments.
  * @returns {string} The call summary.
  */
 function describeDigestCall(args: Readonly<Record<string, unknown>>): string {
-  const input = args["input"];
-  const what = Array.isArray(input) ? `${input.length} inputs` : preview(input);
+  const inputs = args["inputs"];
+  const what = Array.isArray(inputs) ? `${inputs.length} inputs` : preview(args["input"]);
   return `${sanitizeLine(args["algorithm"])} ${what}`;
 }
 
@@ -100,10 +100,22 @@ function describeListing(result: OmpResultView): string[] {
   return Array.isArray(algorithms) ? [`${algorithms.length} algorithms`] : [];
 }
 
+const digestRenderers: OmpRenderers = {
+  describeCall: describeDigestCall,
+  describeResult: describeDigest,
+};
+const verdictRenderers: OmpRenderers = {
+  describeCall: describeDigestCall,
+  describeResult: describeVerdict,
+};
+
 const renderers: Readonly<Record<string, OmpRenderers>> = {
-  hashes_compute: { describeCall: describeDigestCall, describeResult: describeDigest },
-  hashes_hmac_compute: { describeCall: describeDigestCall, describeResult: describeDigest },
-  hashes_verify: { describeCall: describeDigestCall, describeResult: describeVerdict },
+  hashes_compute: digestRenderers,
+  hashes_compute_many: digestRenderers,
+  hashes_hmac_compute: digestRenderers,
+  hashes_hmac_compute_many: digestRenderers,
+  hashes_verify: verdictRenderers,
+  hashes_verify_many: verdictRenderers,
   hashes_algorithms: {
     describeCall: (args) => args["algorithm"] ?? args["family"] ?? args["category"] ?? "",
     describeResult: describeListing,

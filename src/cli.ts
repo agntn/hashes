@@ -88,7 +88,7 @@ if (argv.length === 1 && argv[0] === "mcp") {
       name: "hashes",
       version,
       description: "Hash, HMAC, verify and look up hash and key derivation algorithms",
-      tools: recordedTools("cli"),
+      tools: recordedTools("cli").filter((tool) => !tool.name.endsWith("_many")),
       commands: recordHashes(cliCommands, "cli"),
       default: "algorithms",
       fallback: "hash",

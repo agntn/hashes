@@ -15,7 +15,7 @@ export const SALT_PATTERN = "^(?:[0-9A-Fa-f]{2}){0,256}$";
 /** Most parameters a call may pass, and the pattern of their names. */
 export const MAX_PARAMETERS = 8;
 export const PARAMETER_NAME_PATTERN = "^[A-Za-z][A-Za-z0-9]{0,31}$";
-/** Longest list of inputs and of hashes to identify; a list still shares one call's limits. */
+/** Most inputs and digests a `_many` tool takes; a list still shares one call's limits. */
 export const MAX_BATCH_INPUTS = 64;
 export const MAX_BATCH_DIGESTS = 16;
 /** Longest text parameter. HKDF info for a TLS 1.3 label runs past 64 hex digits. */
@@ -122,17 +122,27 @@ export const HMAC_ALGORITHMS =
 /** What each tool does, the same text on every surface. */
 export const TOOL_DESCRIPTIONS = {
   hashes_compute:
-    "Hash text or bytes with any registered algorithm. The answer is the digest, then the algorithm, encoding, length and, for a KDF, the salt and parameters needed to reproduce it. Pass a list of inputs to hash them all in one call: one line each, digest then input, in the order given.",
+    "Hash text or bytes with any registered algorithm. The answer is the digest, then the algorithm, encoding, length and, for a KDF, the salt and parameters needed to reproduce it.",
+  hashes_compute_many:
+    "Hash a list of inputs in one call, all with the same algorithm and options. The answer names what the digests share once, then gives one line each, digest then input, in the order given. Each salt a KDF drew ends its own line. An input the algorithm refuses gets an ERROR line and the others still hash.",
   hashes_hmac_compute:
-    "Compute an HMAC of text or bytes with a key, using an algorithm that has an HMAC mode. A list of inputs gets one HMAC each under the same key.",
+    "Compute an HMAC of text or bytes with a key, using an algorithm that has an HMAC mode.",
+  hashes_hmac_compute_many:
+    "Compute an HMAC of every input in a list under the same key, using an algorithm that has an HMAC mode. One line each, HMAC then input, in the order given. A refused input gets an ERROR line and the others still get theirs.",
   hashes_verify:
-    "Hash text or bytes and compare the digest with an expected one in constant time. Answers MATCH or MISMATCH with both digests, and a MISMATCH of lengths names the parameters that give the expected one. scrypt, pbkdf2, argon2 and bcrypt need the salt the expected digest was made with. Pass a list of candidate inputs to learn which of them gives the expected digest. With match prefix, expected is the leading hex digits a puzzle publishes and the answer says how many bits they covered.",
+    "Hash text or bytes and compare the digest with an expected one in constant time. Answers MATCH or MISMATCH with both digests, and a MISMATCH of lengths names the parameters that give the expected one. scrypt, pbkdf2, argon2 and bcrypt need the salt the expected digest was made with. With match prefix, expected is the leading hex digits a puzzle publishes and the answer says how many bits they covered.",
+  hashes_verify_many:
+    "Hash a list of candidate inputs and learn which of them gives the one expected digest, compared in constant time. Answers MATCH with the count or MISMATCH, then a verdict, digest and input per line, in the order given. A MISMATCH of lengths names the parameters that give the expected one. scrypt, pbkdf2, argon2 and bcrypt need the salt the expected digest was made with. With match prefix, expected is the leading hex digits a puzzle publishes and the answer says how many bits they covered.",
   hashes_digest_extend:
     "Forge a digest by length extension: from H(secret || message) and the secret's length, the digest of secret || message || padding || suffix, without the secret. The answer is the message to send in hex, the padding inside it and the new digest, once per secret length tried.",
   hashes_digest_identify:
-    "Guess which algorithms a hash may come from by its shape: a prefix such as $2b$, $argon2id$ or $6$, or the byte length of its hex or base64. Each candidate says whether this package computes it; for a format it computes, the salt, costs and digest read out of the string are in the answer, ready for hashes_verify. A guess, not proof. Pass a list to identify several hashes in one call.",
+    "Guess which algorithms a hash may come from by its shape: a prefix such as $2b$, $argon2id$ or $6$, or the byte length of its hex or base64. Each candidate says whether this package computes it; for a format it computes, the salt, costs and digest read out of the string are in the answer, ready for hashes_verify. A guess, not proof.",
+  hashes_digest_identify_many:
+    "Guess which algorithms each hash of a list may come from, by its prefix or its length, one block per hash in the order given. Each candidate says whether this package computes it, with the salt, costs and digest read out of a format it computes, ready for hashes_verify. A guess, not proof.",
   hashes_digest_search:
-    "Find the transform behind a digest from candidate words: subsets of them in every order, joined, cased, hashed with each algorithm of the digest's length and hashed again up to rounds times. Answers MATCH with the recipe and the text that was hashed, NO MATCH with what the search covered, or STOPPED at the hash limit. A list of digests answers with one block per digest. With match prefix, each digest is leading hex digits and a match names the whole digest.",
+    "Find the transform behind a digest from candidate words: subsets of them in every order, joined, cased, hashed with each algorithm of the digest's length and hashed again up to rounds times. Answers MATCH with the recipe and the text that was hashed, NO MATCH with what the search covered, or STOPPED at the hash limit. With match prefix, the digest is leading hex digits and a match names the whole one.",
+  hashes_digest_search_many:
+    "Find the transform behind each digest of a list from the same candidate words, in one pass that hashes every text once. It tries what hashes_digest_search does: subsets of the words in every order, joined, cased, hashed with each algorithm of a digest's length and hashed again up to rounds times. Answers with how many digests got a recipe and what the search covered, then one block per digest. With match prefix, each digest is leading hex digits and a match names the whole one.",
   hashes_algorithms:
     "List the registered algorithms with family, category, digest size and HMAC support, or describe one algorithm with its options.",
 } as const;
@@ -140,11 +150,16 @@ export const TOOL_DESCRIPTIONS = {
 /** What each tool is called in a status line or a tool list. */
 export const TOOL_TITLES = {
   hashes_compute: "Hash Compute",
+  hashes_compute_many: "Hash Compute Many",
   hashes_hmac_compute: "Hash HMAC",
+  hashes_hmac_compute_many: "Hash HMAC Many",
   hashes_verify: "Hash Verify",
+  hashes_verify_many: "Hash Verify Many",
   hashes_digest_extend: "Hash Extend",
   hashes_digest_identify: "Hash Identify",
+  hashes_digest_identify_many: "Hash Identify Many",
   hashes_digest_search: "Hash Search",
+  hashes_digest_search_many: "Hash Search Many",
   hashes_algorithms: "Hash Algorithms",
 } as const;
 
@@ -158,8 +173,10 @@ function parameterDescriptions() {
   return {
     algorithm: `Algorithm name or label, case and punctuation ignored: ${BUILTIN_ALGORITHMS}`,
     hmacAlgorithm: `Algorithm with an HMAC mode: ${HMAC_ALGORITHMS}`,
-    input: `Input to hash, read as inputEncoding says, or a list of up to ${MAX_BATCH_INPUTS} inputs hashed with the same options. A list shares the limits of one input: ${MAX_INPUT_LENGTH} characters in all, and a KDF cost times the count stays within the cost one call may take`,
-    hmacInput: `Input to authenticate, read as inputEncoding says, or a list of up to ${MAX_BATCH_INPUTS} inputs under the same key. A list shares the limit of one input: ${MAX_INPUT_LENGTH} characters in all`,
+    input: "Input to hash, read as inputEncoding says",
+    inputs: `1 to ${MAX_BATCH_INPUTS} inputs to hash with the same options, each read as inputEncoding says. They share the limits of one input: ${MAX_INPUT_LENGTH} characters in all, and a KDF cost times the count stays within the cost one call may take`,
+    hmacInput: "Input to authenticate, read as inputEncoding says",
+    hmacInputs: `1 to ${MAX_BATCH_INPUTS} inputs to authenticate under the same key, each read as inputEncoding says, ${MAX_INPUT_LENGTH} characters in all`,
     inputEncoding:
       "How to read input (default utf8). hex and base64 hash the bytes they spell, such as a public key or a raw transaction. hex takes no 0x prefix",
     key: "HMAC key, read as keyEncoding says",
@@ -173,7 +190,7 @@ function parameterDescriptions() {
     verifyMatch:
       "digest (default) compares the whole digest. prefix takes expected as its leading hex digits, an odd count too, with encoding left out",
     searchMatch:
-      "digest (default) wants the whole digest. prefix takes each digest as leading hex digits, with encoding left out, and tries every algorithm at least that long",
+      "digest (default) wants the whole digest. prefix takes a digest as its leading hex digits, with encoding left out, and tries every algorithm at least that long",
     verifySalt:
       "KDFs only (scrypt, pbkdf2, argon2id, argon2i, argon2d, bcrypt, hkdf, evp-bytestokey): the salt in hex the expected digest was made with, required for scrypt, pbkdf2, argon2 and bcrypt",
     parameters:
@@ -190,15 +207,18 @@ function parameterDescriptions() {
     secretLengthMax: `Try every secret length from secretLength up to this one, at most ${MAX_SECRET_LENGTHS} lengths. Omit to try secretLength alone`,
     extendParameters:
       "Options the algorithm takes, as hashes_algorithms lists them: passes (3, 4 or 5) and bits for haval, which extends only at 256 bits. Extension runs one round",
-    unknownDigest: `The hash to identify, as found: hex (a 0x prefix allowed), base64, or a string with a prefix such as $2b$ or $argon2id$. Or a list of up to ${MAX_BATCH_DIGESTS} of them`,
-    targetDigest: `The digest to explain, written as encoding says. Or a list of up to ${MAX_BATCH_DIGESTS} of them, searched in one pass: each text is hashed once and held against every digest of its length, until each has a recipe`,
-    targetEncoding: "Encoding of digest (default hex). Hex takes no 0x prefix",
+    unknownDigest:
+      "The hash to identify, as found: hex (a 0x prefix allowed), base64, or a string with a prefix such as $2b$ or $argon2id$",
+    unknownDigests: `1 to ${MAX_BATCH_DIGESTS} hashes to identify, each as found: hex (a 0x prefix allowed), base64, or a string with a prefix such as $2b$ or $argon2id$`,
+    targetDigest: "The digest to explain, written as encoding says",
+    targetDigests: `1 to ${MAX_BATCH_DIGESTS} digests to explain, each written as encoding says. Lengths may differ`,
+    targetEncoding: "Digest encoding (default hex). Hex takes no 0x prefix",
     words: `Candidate words, at most ${MAX_SEARCH_WORDS}, each used at most once per combination. Two that one of the cases makes the same text are refused`,
     minWords: "Fewest words in a combination (default 1)",
     maxWords: "Most words in a combination (default all of them)",
     joiners: `What goes between two words, at most ${MAX_SEARCH_JOINERS}. Default: nothing, a space, a comma and a line feed`,
     cases: "Cases to try (default all): as-is, lower, upper, or title for each word capitalized",
-    searchAlgorithms: `Fixed-length digests to try, at most ${MAX_SEARCH_ALGORITHMS}, each with the option values that fit, such as crc32 variant bzip2. Default: every one as long as digest. A KDF is refused`,
+    searchAlgorithms: `Fixed-length digests to try, at most ${MAX_SEARCH_ALGORITHMS}, each with the option values that fit, such as crc32 variant bzip2. Default: every one as long as a digest. A KDF is refused`,
     rounds: `Deepest repetition, 1 to ${MAX_SEARCH_ROUNDS} (default 1): 2 also hashes each digest once more, as chains says`,
     chains:
       "What each round after the first hashes (default all): the digest's bytes, its lowercase hex or its uppercase hex",

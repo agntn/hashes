@@ -34,23 +34,19 @@ import {
   MAX_SEARCH_BYTES,
   hashAlgorithms,
   hashCompute,
+  hashComputeMany,
   hashDigestIdentify,
+  hashDigestIdentifyMany,
   hashDigestSearch,
+  hashDigestSearchMany,
   hashHmac,
   hashVerify,
+  hashVerifyMany,
   lengthMismatch,
   kdfMemory,
 } from "../src/tool-operations.ts";
 import { lengthFixes } from "../src/core/verify.ts";
-import {
-  hashAlgorithmsSchema,
-  hashComputeSchema,
-  hashDigestExtendSchema,
-  hashDigestIdentifySchema,
-  hashDigestSearchSchema,
-  hashHmacSchema,
-  hashVerifySchema,
-} from "../extensions/shared/tool-schemas.ts";
+import { toolSchemas } from "../extensions/shared/tool-schemas.ts";
 
 const openConnections: Array<{ close(): Promise<void> }> = [];
 
@@ -91,16 +87,7 @@ describe("tool contract", () => {
   });
 
   it("declares in each schema exactly the arguments its executor takes", () => {
-    const schemas = {
-      hashes_compute: hashComputeSchema,
-      hashes_hmac_compute: hashHmacSchema,
-      hashes_verify: hashVerifySchema,
-      hashes_digest_extend: hashDigestExtendSchema,
-      hashes_digest_identify: hashDigestIdentifySchema,
-      hashes_digest_search: hashDigestSearchSchema,
-      hashes_algorithms: hashAlgorithmsSchema,
-    };
-    for (const [tool, schema] of Object.entries(schemas)) {
+    for (const [tool, schema] of Object.entries(toolSchemas)) {
       expect(Object.keys(schema.properties)).toEqual([
         ...TOOL_ARGUMENTS[tool as keyof typeof TOOL_ARGUMENTS],
       ]);
@@ -108,20 +95,20 @@ describe("tool contract", () => {
     }
   });
 
-  it("tells an HMAC input its length limit and nothing about KDF costs", () => {
+  it("tells an HMAC list its length limit and nothing about KDF costs", () => {
     const inputDescription = (name: string): unknown =>
-      toolListings.find((tool) => tool.name === name)?.inputSchema.properties?.input;
-    const hmacInput = inputDescription("hashes_hmac_compute");
-    expect(hmacInput).toHaveProperty(
+      toolListings.find((tool) => tool.name === name)?.inputSchema.properties?.inputs;
+    const hmacInputs = inputDescription("hashes_hmac_compute_many");
+    expect(hmacInputs).toHaveProperty(
       "description",
-      expect.stringContaining(`up to ${MAX_BATCH_INPUTS} inputs`),
+      expect.stringContaining(`1 to ${MAX_BATCH_INPUTS} inputs`),
     );
-    expect(hmacInput).toHaveProperty(
+    expect(hmacInputs).toHaveProperty(
       "description",
       expect.stringContaining(`${MAX_INPUT_LENGTH} characters in all`),
     );
-    expect(hmacInput).toHaveProperty("description", expect.not.stringMatching(/KDF/u));
-    for (const name of ["hashes_compute", "hashes_verify"]) {
+    expect(hmacInputs).toHaveProperty("description", expect.not.stringMatching(/KDF/u));
+    for (const name of ["hashes_compute_many", "hashes_verify_many"]) {
       expect(inputDescription(name)).toHaveProperty(
         "description",
         expect.stringContaining("a KDF cost times the count"),
@@ -148,11 +135,16 @@ describe("hashes MCP server", () => {
 
     expect(tools.map((tool) => tool.name)).toEqual([
       "hashes_compute",
+      "hashes_compute_many",
       "hashes_hmac_compute",
+      "hashes_hmac_compute_many",
       "hashes_verify",
+      "hashes_verify_many",
       "hashes_digest_extend",
       "hashes_digest_identify",
+      "hashes_digest_identify_many",
       "hashes_digest_search",
+      "hashes_digest_search_many",
       "hashes_algorithms",
     ]);
     for (const tool of tools) {
@@ -505,7 +497,7 @@ describe("hashes MCP server", () => {
     });
     const xxh32 = hashVerify({ algorithm: "xxhash", input: "abc", expected: "32d153ff" });
     const md5 = createHash("md5").update("abc").digest("hex");
-    const sha256 = hashVerify({ algorithm: "sha256", input: ["abc", "abd"], expected: md5 });
+    const sha256 = hashVerifyMany({ algorithm: "sha256", inputs: ["abc", "abd"], expected: md5 });
 
     expect(haval.content[0]?.text.split("\n").slice(1)).toEqual([
       `expected ${haval256}`,
@@ -560,16 +552,16 @@ describe("hashes MCP server", () => {
     );
     expect(at({ rounds: 1_000_001 })).toThrow("rounds=1000001: must be 1 to 1000000");
     expect(() =>
-      hashCompute({
+      hashComputeMany({
         algorithm: "shake128",
-        input: ["a", "b"],
+        inputs: ["a", "b"],
         parameters: { outputLength: 1024, rounds: 40_000 },
       }),
     ).toThrow("with rounds 40000 one call hashes at most 1 input");
     expect(() =>
-      hashCompute({
+      hashComputeMany({
         algorithm: "shake128",
-        input: Array.from({ length: 64 }, () => "a"),
+        inputs: Array.from({ length: 64 }, () => "a"),
         parameters: { outputLength: 0, rounds: 1_000_000 },
       }),
     ).toThrow("with rounds 1000000 one call hashes at most 1 input");
@@ -696,7 +688,7 @@ describe("hashes MCP server", () => {
       hashVerify({ algorithm: "md4", input: "hello", expected: md5 }).content[0]?.text,
     ).not.toContain("lengths");
     expect(
-      hashVerify({ algorithm: "md5", input: ["hello", "x"], expected: md5 }).content[0]?.text,
+      hashVerifyMany({ algorithm: "md5", inputs: ["hello", "x"], expected: md5 }).content[0]?.text,
     ).not.toContain("lengths");
   });
 
@@ -1224,18 +1216,23 @@ describe("hashes MCP server", () => {
     expect(forged.text.split("\n")).toHaveLength(1);
   });
 
-  it("marks only hashes_compute as not idempotent, since a KDF draws a new salt", async () => {
+  it("marks only the compute tools as not idempotent, since a KDF draws a new salt", async () => {
     const { tools } = await (await connectTestClient()).listTools();
 
     expect(
       Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations?.idempotentHint])),
     ).toEqual({
       hashes_compute: false,
+      hashes_compute_many: false,
       hashes_hmac_compute: true,
+      hashes_hmac_compute_many: true,
       hashes_verify: true,
+      hashes_verify_many: true,
       hashes_digest_extend: true,
       hashes_digest_identify: true,
+      hashes_digest_identify_many: true,
       hashes_digest_search: true,
+      hashes_digest_search_many: true,
       hashes_algorithms: true,
     });
   });
@@ -1257,8 +1254,8 @@ describe("hashes MCP server", () => {
   });
 
   it("searches a list of digests in one pass, one block per digest", async () => {
-    const answer = await call("hashes_digest_search", {
-      digest: [sha256Hex("b,a"), ` ${sha256Hex("x")}`, sha256Hex("a")],
+    const answer = await call("hashes_digest_search_many", {
+      digests: [sha256Hex("b,a"), ` ${sha256Hex("x")}`, sha256Hex("a")],
       words: ["a", "b"],
       joiners: [","],
       cases: ["as-is"],
@@ -1282,12 +1279,12 @@ describe("hashes MCP server", () => {
   });
 
   it("refuses a list of digests past the tool bounds, naming the digest", async () => {
-    const tooMany = await call("hashes_digest_search", {
-      digest: Array.from({ length: MAX_BATCH_DIGESTS + 1 }, () => sha256Hex("x")),
+    const tooMany = await call("hashes_digest_search_many", {
+      digests: Array.from({ length: MAX_BATCH_DIGESTS + 1 }, () => sha256Hex("x")),
       words: ["a"],
     });
-    const badSecond = await call("hashes_digest_search", {
-      digest: [sha256Hex("x"), "zz"],
+    const badSecond = await call("hashes_digest_search_many", {
+      digests: [sha256Hex("x"), "zz"],
       words: ["a"],
     });
 
@@ -1295,8 +1292,8 @@ describe("hashes MCP server", () => {
     expect(badSecond).toMatchObject({ isError: true });
     expect(badSecond.text).toContain("digest 2");
     expect(() =>
-      hashDigestSearch({
-        digest: Array.from({ length: MAX_BATCH_DIGESTS + 1 }, () => sha256Hex("x")),
+      hashDigestSearchMany({
+        digests: Array.from({ length: MAX_BATCH_DIGESTS + 1 }, () => sha256Hex("x")),
         words: ["a"],
       }),
     ).toThrow(`takes 1 to ${MAX_BATCH_DIGESTS}`);
@@ -1443,9 +1440,9 @@ describe("hashes MCP server", () => {
 
   it("verifies the leading digits a puzzle publishes and says how many bits they covered", async () => {
     const digest = sha256Hex("Terminator 2");
-    const list = await call("hashes_verify", {
+    const list = await call("hashes_verify_many", {
       algorithm: "sha256",
-      input: ["Terminator 2", "Terminator2"],
+      inputs: ["Terminator 2", "Terminator2"],
       expected: "CF2E502D",
       match: "prefix",
     });
@@ -1507,9 +1504,9 @@ describe("hashes MCP server", () => {
     );
     expect(unchecked({ match: "prefix", expected: "0xcf" })).toThrow("without a 0x prefix");
     expect(unchecked({ match: "Prefix" })).toThrow("use one of digest, prefix");
-    const none = hashVerify({
+    const none = hashVerifyMany({
       algorithm: "ntlm",
-      input: ["ff"],
+      inputs: ["ff"],
       inputEncoding: "hex",
       expected: "cf",
       match: "prefix",
@@ -1524,8 +1521,8 @@ describe("hashes MCP server", () => {
       words: ["Terminator", "2"],
       algorithms: ["sha256"],
     });
-    const list = await call("hashes_digest_search", {
-      digest: ["cf2e502d", "ffff"],
+    const list = await call("hashes_digest_search_many", {
+      digests: ["cf2e502d", "ffff"],
       match: "prefix",
       words: ["Terminator", "2"],
       algorithms: ["sha256"],
@@ -1673,8 +1670,8 @@ describe("hashes MCP server", () => {
       input: "ProbablyFine-2026",
       expected: "$2y$17$X2kfXDUfLpgiqo1O5Bq6z.EhPme.LvywDHaK1QMd12JWp.XkUnIo6",
     });
-    const search = await call("hashes_digest_search", {
-      digest: ["00", "$2y$17$X2kfXDUfLpgiqo1O5Bq6z.EhPme.LvywDHaK1QMd12JWp.XkUnIo6"],
+    const search = await call("hashes_digest_search_many", {
+      digests: ["00", "$2y$17$X2kfXDUfLpgiqo1O5Bq6z.EhPme.LvywDHaK1QMd12JWp.XkUnIo6"],
       words: ["x"],
     });
 
@@ -1876,7 +1873,7 @@ describe("lists of inputs", () => {
 
   it("hash every input in order, one line each, digest then input", async () => {
     const words = ["hello", "world", "a b\nMATCH"];
-    const answer = await call("hashes_compute", { algorithm: "SHA-256", input: words });
+    const answer = await call("hashes_compute_many", { algorithm: "SHA-256", inputs: words });
 
     expect(answer.isError).toBe(false);
     expect(answer.text.split("\n")).toEqual([
@@ -1888,7 +1885,7 @@ describe("lists of inputs", () => {
   });
 
   it("keep a list of one a list, and a plain string a single answer", () => {
-    const list = hashCompute({ algorithm: "md5", input: ["x"] });
+    const list = hashComputeMany({ algorithm: "md5", inputs: ["x"] });
     expect(list.content[0]?.text.split("\n")).toEqual([
       "1 input, md5, hex, 16 bytes",
       `${createHash("md5").update("x").digest("hex")}  "x"`,
@@ -1899,9 +1896,9 @@ describe("lists of inputs", () => {
   });
 
   it("read each entry as inputEncoding says and name a bad one by its place", async () => {
-    const answer = await call("hashes_compute", {
+    const answer = await call("hashes_compute_many", {
       algorithm: "sha256",
-      input: ["00ff", "6869"],
+      inputs: ["00ff", "6869"],
       inputEncoding: "hex",
     });
     expect(answer.text).toContain(
@@ -1911,9 +1908,9 @@ describe("lists of inputs", () => {
     );
     expect(answer.text).toContain(sha256("hi"));
 
-    const bad = await call("hashes_compute", {
+    const bad = await call("hashes_compute_many", {
       algorithm: "sha256",
-      input: ["00", "zz"],
+      inputs: ["00", "zz"],
       inputEncoding: "hex",
     });
     expect(bad).toMatchObject({ isError: true });
@@ -1921,9 +1918,9 @@ describe("lists of inputs", () => {
   });
 
   it("HMAC every input under the same key", async () => {
-    const answer = await call("hashes_hmac_compute", {
+    const answer = await call("hashes_hmac_compute_many", {
       algorithm: "sha256",
-      input: ["a", "b"],
+      inputs: ["a", "b"],
       key: "k",
     });
     const hmac = (text: string) => createHmac("sha256", "k").update(text).digest("hex");
@@ -1936,14 +1933,14 @@ describe("lists of inputs", () => {
   });
 
   it("tell which candidate gives the expected digest", async () => {
-    const match = await call("hashes_verify", {
+    const match = await call("hashes_verify_many", {
       algorithm: "sha256",
-      input: ["hello", "world"],
+      inputs: ["hello", "world"],
       expected: sha256("world").toUpperCase(),
     });
-    const miss = await call("hashes_verify", {
+    const miss = await call("hashes_verify_many", {
       algorithm: "sha256",
-      input: ["hello"],
+      inputs: ["hello"],
       expected: sha256("world"),
     });
 
@@ -1958,7 +1955,11 @@ describe("lists of inputs", () => {
   });
 
   it("put a drawn salt on each line and the shared costs in the heading", () => {
-    const answer = hashCompute({ algorithm: "scrypt", input: ["a", "b"], parameters: { N: 1024 } });
+    const answer = hashComputeMany({
+      algorithm: "scrypt",
+      inputs: ["a", "b"],
+      parameters: { N: 1024 },
+    });
     const [heading, ...lines] = answer.content[0]?.text.split("\n") ?? [];
 
     expect(heading).toBe("2 inputs, scrypt, hex, 64 bytes, N 1024, r 8, p 1, keyLength 64");
@@ -1978,8 +1979,12 @@ describe("lists of inputs", () => {
   });
 
   it("give a refused input its own line, and fail the call only when every input is refused", () => {
-    const some = hashCompute({ algorithm: "ntlm", input: ["ff", "6869"], inputEncoding: "hex" });
-    const none = hashCompute({ algorithm: "ntlm", input: ["ff"], inputEncoding: "hex" });
+    const some = hashComputeMany({
+      algorithm: "ntlm",
+      inputs: ["ff", "6869"],
+      inputEncoding: "hex",
+    });
+    const none = hashComputeMany({ algorithm: "ntlm", inputs: ["ff"], inputEncoding: "hex" });
 
     expect(some.isError).toBeUndefined();
     expect(some.content[0]?.text.split("\n")[1]).toBe(
@@ -1992,48 +1997,79 @@ describe("lists of inputs", () => {
   });
 
   it("cost no more than the costliest single call", () => {
-    expect(() => hashCompute({ algorithm: "pbkdf2", input: ["a", "b", "c"] })).toThrow(
+    expect(() => hashComputeMany({ algorithm: "pbkdf2", inputs: ["a", "b", "c"] })).toThrow(
       "with iterations 600000 one call hashes at most 2 inputs",
     );
     expect(() =>
-      hashCompute({
+      hashComputeMany({
         algorithm: "pbkdf2",
-        input: Array.from({ length: 9 }, () => "x"),
+        inputs: Array.from({ length: 9 }, () => "x"),
         parameters: { digest: "sha256", keyLength: 32 },
       }),
     ).toThrow("with iterations 600000 one call hashes at most 8 inputs");
     expect(() =>
-      hashCompute({ algorithm: "sha256", input: ["a", "b"], parameters: { rounds: 600_000 } }),
+      hashComputeMany({ algorithm: "sha256", inputs: ["a", "b"], parameters: { rounds: 600_000 } }),
     ).toThrow("with rounds 600000 one call hashes at most 1 input");
     expect(() =>
-      hashCompute({ algorithm: "bcrypt", input: ["a", "b"], parameters: { cost: 16 } }),
+      hashComputeMany({ algorithm: "bcrypt", inputs: ["a", "b"], parameters: { cost: 16 } }),
     ).toThrow("with cost 16 one call hashes at most 1 input");
     expect(() =>
-      hashVerify({
+      hashVerifyMany({
         algorithm: "argon2id",
-        input: ["a", "b"],
+        inputs: ["a", "b"],
         expected: "00",
         salt: "00".repeat(8),
         parameters: { memory: 262_144, iterations: 4 },
       }),
     ).toThrow("with memory 262144 one call hashes at most 1 input");
     expect(() =>
-      hashCompute({ algorithm: "md5", input: ["x".repeat(600_000), "y".repeat(600_000)] }),
+      hashComputeMany({ algorithm: "md5", inputs: ["x".repeat(600_000), "y".repeat(600_000)] }),
     ).toThrow(`1200000 characters in all: a list takes at most ${MAX_INPUT_LENGTH}`);
   });
 
   it("refuse an empty, an overlong or a mixed list before hashing anything", async () => {
-    for (const input of [[], Array.from({ length: MAX_BATCH_INPUTS + 1 }, () => "x"), ["a", 1]]) {
-      expect(await call("hashes_compute", { algorithm: "sha256", input })).toMatchObject({
+    const tooMany = Array.from({ length: MAX_BATCH_INPUTS + 1 }, () => "x");
+    for (const inputs of [[], tooMany, ["a", 1], "a", undefined]) {
+      expect(await call("hashes_compute_many", { algorithm: "sha256", inputs })).toMatchObject({
         isError: true,
       });
-      expect(() => hashCompute({ algorithm: "sha256", input } as never)).toThrow("input");
+      expect(() => hashComputeMany({ algorithm: "sha256", inputs } as never)).toThrow("inputs");
     }
+  });
+
+  it("belong to the _many tools, so a plain one refuses an array", async () => {
+    const calls = {
+      hashes_compute: { algorithm: "md5", input: ["a"] },
+      hashes_hmac_compute: { algorithm: "md5", input: ["a"], key: "k" },
+      hashes_verify: { algorithm: "md5", input: ["a"], expected: "00" },
+      hashes_digest_identify: { digest: ["00"] },
+      hashes_digest_search: { digest: ["00000000"], words: ["a"] },
+    };
+    for (const [name, args] of Object.entries(calls)) {
+      const answer = await call(name, args);
+      expect(answer.isError).toBe(true);
+      expect(answer.text).toMatch(/Invalid arguments at \/(input|digest)/u);
+    }
+  });
+
+  it("send the next call to a tool that takes a list too", () => {
+    const missed = hashVerifyMany({
+      algorithm: "xxhash",
+      inputs: ["abc", "x"],
+      expected: "32d153ff",
+    });
+
+    expect(missed.content[0]?.text).toContain("Next: hashes_verify_many with bits 32,");
+    expect(() =>
+      hashComputeMany({ algorithm: "md5", inputs: ["a"], parameters: { key: "k" } }),
+    ).toThrow("pass the key to hashes_hmac_compute_many");
   });
 
   it("identify every hash of a list, with the next step once", async () => {
     const md5 = createHash("md5").update("x").digest("hex");
-    const answer = await call("hashes_digest_identify", { digest: [md5, ` ${sha256("x")}\n`] });
+    const answer = await call("hashes_digest_identify_many", {
+      digests: [md5, ` ${sha256("x")}\n`],
+    });
     const blocks = answer.text.split("\n\n");
 
     expect(blocks).toHaveLength(3);
@@ -2042,18 +2078,20 @@ describe("lists of inputs", () => {
     );
     expect(blocks[1]).toMatch(new RegExp(`^"${sha256("x")}"\n32 bytes in hex.*\nsha256:`, "u"));
     expect(blocks[2]).toMatch(/^Next: hashes_verify/);
-    expect(hashDigestIdentify({ digest: [md5] }).details).toMatchObject({
+    expect(hashDigestIdentifyMany({ digests: [md5] }).details).toMatchObject({
       items: [{ reading: "hex", length: 16 }],
     });
   });
 
   it("refuse a blank or an overlong list of hashes", async () => {
-    expect(() => hashDigestIdentify({ digest: ["00", "  "] })).toThrow(
+    expect(() => hashDigestIdentifyMany({ digests: ["00", "  "] })).toThrow(
       "Invalid option digest 2=(empty): must not be empty",
     );
     const many = Array.from({ length: MAX_BATCH_DIGESTS + 1 }, () => "00");
-    expect(await call("hashes_digest_identify", { digest: many })).toMatchObject({ isError: true });
-    expect(() => hashDigestIdentify({ digest: many })).toThrow("takes 1 to 16");
+    expect(await call("hashes_digest_identify_many", { digests: many })).toMatchObject({
+      isError: true,
+    });
+    expect(() => hashDigestIdentifyMany({ digests: many })).toThrow("takes 1 to 16");
   });
 });
 

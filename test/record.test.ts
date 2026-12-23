@@ -96,8 +96,8 @@ describe("hashes table", () => {
 
   it("gives each input of a batch its own row, past one statement's worth", async () => {
     const words = Array.from({ length: 64 }, (_value, at) => `word ${at}`);
-    const [compute] = await tools();
-    await compute.execute({ algorithm: "sha256", input: words }, {});
+    const [, computeMany] = await tools();
+    await computeMany.execute({ algorithm: "sha256", inputs: words }, {});
 
     const stored = await rows();
     expect(stored.map((row) => [row["input"], row["digest"]])).toEqual(
@@ -106,18 +106,34 @@ describe("hashes table", () => {
   });
 
   it("keeps the HMAC key beside its digest", async () => {
-    const [, hmac] = await tools();
+    const [, , hmac, hmacMany] = await tools();
     await hmac.execute({ algorithm: "sha256", input: "message", key: "secret" }, {});
+    await hmacMany.execute({ algorithm: "sha256", inputs: ["one", "two"], key: "secret" }, {});
 
-    const digest = createHmac("sha256", "secret").update("message").digest("hex");
+    expect(await rows()).toMatchObject(
+      ["message", "one", "two"].map((input) => ({
+        digest: createHmac("sha256", "secret").update(input).digest("hex"),
+        operation: "hmac",
+        input,
+        key: "secret",
+        key_encoding: "utf8",
+      })),
+    );
+  });
+
+  it("keeps every candidate a verify list hashed", async () => {
+    const [, , , , , verifyMany] = await tools();
+    await verifyMany.execute({ algorithm: "sha256", inputs: ["x", "abc"], expected: abc }, {});
+
     expect(await rows()).toMatchObject([
-      { digest, operation: "hmac", input: "message", key: "secret", key_encoding: "utf8" },
+      { digest: sha256("x"), input: "x" },
+      { digest: abc, input: "abc" },
     ]);
   });
 
   it("keeps every input of a collision, since a digest isn't unique", async () => {
-    const [compute] = await tools();
-    await compute.execute({ algorithm: "crc32", input: ["plumless", "buckeroo"] }, {});
+    const [, computeMany] = await tools();
+    await computeMany.execute({ algorithm: "crc32", inputs: ["plumless", "buckeroo"] }, {});
 
     const digest = crc32("plumless").toString(16).padStart(8, "0");
     expect(crc32("buckeroo")).toBe(crc32("plumless"));
@@ -147,9 +163,9 @@ describe("hashes table", () => {
   });
 
   it("keeps the salt a KDF drew for each input", async () => {
-    const [compute] = await tools();
+    const [, computeMany] = await tools();
     const parameters = { N: 16, r: 1, p: 1, keyLength: 16 };
-    await compute.execute({ algorithm: "scrypt", input: ["one", "two"], parameters }, {});
+    await computeMany.execute({ algorithm: "scrypt", inputs: ["one", "two"], parameters }, {});
 
     const stored = await rows();
     expect(stored).toHaveLength(2);
@@ -185,8 +201,8 @@ describe("hashes table", () => {
   });
 
   it("keeps a lone hyphen a tool hashed as text, since only the CLI reads it as stdin", async () => {
-    const [compute] = await tools();
-    await compute.execute({ algorithm: "sha256", input: ["-", "abc"] }, {});
+    const [, computeMany] = await tools();
+    await computeMany.execute({ algorithm: "sha256", inputs: ["-", "abc"] }, {});
 
     expect(await rows()).toMatchObject([
       { digest: sha256("-"), input: "-" },
@@ -256,7 +272,7 @@ describe("hashes table", () => {
   });
 
   it("stores the digest a verify computed, match or not", async () => {
-    const [, , verify] = await tools();
+    const [, , , , verify] = await tools();
     await verify.execute({ algorithm: "sha256", input: "abc", expected: sha256("abd") }, {});
 
     expect(await rows()).toMatchObject([{ digest: abc, input: "abc" }]);
