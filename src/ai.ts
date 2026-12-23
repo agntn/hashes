@@ -8,9 +8,14 @@ import type { hashesTools } from "./tools.ts";
 export const hashTools: AiTools<typeof hashesTools> = toAiTools(recordedTools("ai-sdk"));
 
 export const hashComputeTool = hashTools.hashes_compute;
+export const hashComputeManyTool = hashTools.hashes_compute_many;
 export const hashHmacTool = hashTools.hashes_hmac_compute;
+export const hashHmacManyTool = hashTools.hashes_hmac_compute_many;
 export const hashVerifyTool = hashTools.hashes_verify;
+export const hashVerifyManyTool = hashTools.hashes_verify_many;
 export const hashDigestExtendTool = hashTools.hashes_digest_extend;
 export const hashDigestIdentifyTool = hashTools.hashes_digest_identify;
+export const hashDigestIdentifyManyTool = hashTools.hashes_digest_identify_many;
 export const hashDigestSearchTool = hashTools.hashes_digest_search;
+export const hashDigestSearchManyTool = hashTools.hashes_digest_search_many;
 export const hashAlgorithmsTool = hashTools.hashes_algorithms;

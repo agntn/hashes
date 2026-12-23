@@ -110,28 +110,31 @@ export type InputEncoding = (typeof INPUT_ENCODINGS)[number];
 
 export type ToolName = keyof typeof toolSchemas;
 
+/** What a tool and its `_many` sibling both take. */
+const COMPUTE_SETTINGS = ["inputEncoding", "encoding", "salt", "parameters"];
+const HMAC_SETTINGS = ["inputEncoding", "key", "keyEncoding", "encoding", "parameters"];
+const VERIFY_SETTINGS = ["inputEncoding", "expected", "encoding", "match", "salt", "parameters"];
+const SEARCH_SETTINGS = [
+  "encoding",
+  "match",
+  "words",
+  "minWords",
+  "maxWords",
+  "joiners",
+  "cases",
+  "algorithms",
+  "rounds",
+  "chains",
+];
+
 /** Every argument each tool takes, pinned to the schemas by a test; anything else is rejected. */
 export const TOOL_ARGUMENTS: Record<ToolName, readonly string[]> = {
-  hashes_compute: ["algorithm", "input", "inputEncoding", "encoding", "salt", "parameters"],
-  hashes_hmac_compute: [
-    "algorithm",
-    "input",
-    "inputEncoding",
-    "key",
-    "keyEncoding",
-    "encoding",
-    "parameters",
-  ],
-  hashes_verify: [
-    "algorithm",
-    "input",
-    "inputEncoding",
-    "expected",
-    "encoding",
-    "match",
-    "salt",
-    "parameters",
-  ],
+  hashes_compute: ["algorithm", "input", ...COMPUTE_SETTINGS],
+  hashes_compute_many: ["algorithm", "inputs", ...COMPUTE_SETTINGS],
+  hashes_hmac_compute: ["algorithm", "input", ...HMAC_SETTINGS],
+  hashes_hmac_compute_many: ["algorithm", "inputs", ...HMAC_SETTINGS],
+  hashes_verify: ["algorithm", "input", ...VERIFY_SETTINGS],
+  hashes_verify_many: ["algorithm", "inputs", ...VERIFY_SETTINGS],
   hashes_digest_extend: [
     "algorithm",
     "digest",
@@ -144,19 +147,9 @@ export const TOOL_ARGUMENTS: Record<ToolName, readonly string[]> = {
     "parameters",
   ],
   hashes_digest_identify: ["digest"],
-  hashes_digest_search: [
-    "digest",
-    "encoding",
-    "match",
-    "words",
-    "minWords",
-    "maxWords",
-    "joiners",
-    "cases",
-    "algorithms",
-    "rounds",
-    "chains",
-  ],
+  hashes_digest_identify_many: ["digests"],
+  hashes_digest_search: ["digest", ...SEARCH_SETTINGS],
+  hashes_digest_search_many: ["digests", ...SEARCH_SETTINGS],
   hashes_algorithms: ["category", "family", "algorithm"],
 };
 
@@ -165,11 +158,20 @@ type ReadonlyValue<V> = V extends object ? Readonly<V> : V;
 type Arguments<T> = { readonly [K in keyof T]: ReadonlyValue<T[K]> };
 
 export type HashComputeParams = Arguments<Static<typeof toolSchemas.hashes_compute>>;
+export type HashComputeManyParams = Arguments<Static<typeof toolSchemas.hashes_compute_many>>;
 export type HashHmacParams = Arguments<Static<typeof toolSchemas.hashes_hmac_compute>>;
+export type HashHmacManyParams = Arguments<Static<typeof toolSchemas.hashes_hmac_compute_many>>;
 export type HashVerifyParams = Arguments<Static<typeof toolSchemas.hashes_verify>>;
+export type HashVerifyManyParams = Arguments<Static<typeof toolSchemas.hashes_verify_many>>;
 export type HashDigestExtendParams = Arguments<Static<typeof toolSchemas.hashes_digest_extend>>;
 export type HashDigestIdentifyParams = Arguments<Static<typeof toolSchemas.hashes_digest_identify>>;
+export type HashDigestIdentifyManyParams = Arguments<
+  Static<typeof toolSchemas.hashes_digest_identify_many>
+>;
 export type HashDigestSearchParams = Arguments<Static<typeof toolSchemas.hashes_digest_search>>;
+export type HashDigestSearchManyParams = Arguments<
+  Static<typeof toolSchemas.hashes_digest_search_many>
+>;
 export type HashAlgorithmsParams = Arguments<Static<typeof toolSchemas.hashes_algorithms>>;
 
 export interface DigestDetails {
@@ -324,33 +326,28 @@ function inputArgument(value: unknown, encoding: unknown): HashInput {
   return decodedArgument("input", text, ["inputEncoding", encoding]);
 }
 
-/** One input, or a list of them hashed with the same options. */
-type Inputs =
-  | { readonly list: false; readonly text: string; readonly value: HashInput }
-  | {
-      readonly list: true;
-      readonly texts: readonly string[];
-      readonly values: readonly HashInput[];
-    };
+/** The inputs of a list, hashed with the same options. */
+interface Inputs {
+  readonly texts: readonly string[];
+  readonly values: readonly HashInput[];
+}
 
 /**
- * Reads one input or a list, which shares the length limit of a single input.
+ * Reads a list of inputs, which shares the length limit of a single input.
  *
- * @param value - The input or the list as passed.
+ * @param value - The list as passed.
  * @param encoding - The inputEncoding argument as passed.
  * @returns {Inputs} What to hash, with the text of each entry for its line.
  */
 function inputsArgument(value: unknown, encoding: unknown): Inputs {
-  if (!Array.isArray(value)) {
-    const input = inputArgument(value, encoding);
-    return { list: false, text: value as string, value: input };
-  }
-  const texts =
-    listArgument("input", value, { items: MAX_BATCH_INPUTS, length: MAX_INPUT_LENGTH }) ?? [];
+  const texts = requiredList("inputs", value, {
+    items: MAX_BATCH_INPUTS,
+    length: MAX_INPUT_LENGTH,
+  });
   const total = texts.reduce((sum, text) => sum + text.length, 0);
   if (total > MAX_INPUT_LENGTH) {
     throw new InvalidOptionError(
-      "input",
+      "inputs",
       `${total} characters in all`,
       `a list takes at most ${MAX_INPUT_LENGTH}`,
     );
@@ -358,7 +355,7 @@ function inputsArgument(value: unknown, encoding: unknown): Inputs {
   const values = texts.map((text, index) =>
     decodedArgument(`input ${index + 1}`, text, ["inputEncoding", encoding]),
   );
-  return { list: true, texts, values };
+  return { texts, values };
 }
 
 /**
@@ -404,7 +401,12 @@ function argumentFor(name: string, hmac: boolean, accepted: readonly string[]): 
   if (OWN_ARGUMENTS.includes(name) && accepted.includes(name)) {
     return `pass the ${name} as the ${name} argument`;
   }
-  if (name === "key" && hmac) return "pass the key to hashes_hmac_compute";
+  if (name === "key" && hmac) {
+    const sibling = accepted.includes("inputs")
+      ? "hashes_hmac_compute_many"
+      : "hashes_hmac_compute";
+    return `pass the key to ${sibling}`;
+  }
   return undefined;
 }
 
@@ -760,7 +762,7 @@ function assertBatchCost(
   if (batch === undefined) return;
   const fits = Math.max(1, Math.floor(batch.limit / batch.work));
   throw new InvalidOptionError(
-    "input",
+    "inputs",
     `${count} inputs`,
     `with ${batch.name} ${batch.value} one call hashes at most ${counted(fits, "input")}; split the list or lower ${batch.name}`,
   );
@@ -928,39 +930,59 @@ function listResult<T>(text: string, details: T, hashedAny: boolean): ToolResult
   return hashedAny ? { content, details } : { content, details, isError: true };
 }
 
+/** An algorithm with its checked options, and the digest it gives an input. */
+interface DigestCall<T extends DigestDetails = DigestDetails> {
+  readonly algorithm: Hash;
+  readonly options: Readonly<Record<string, ParameterValue>>;
+  readonly digest: (input: HashInput) => T;
+}
+
+/**
+ * Checks everything but the input of a compute call.
+ *
+ * @param tool - The tool the arguments are for.
+ * @param params - The arguments as passed.
+ * @returns {DigestCall} What hashes an input.
+ */
+function computeCall(
+  tool: "hashes_compute" | "hashes_compute_many",
+  params: Omit<HashComputeParams, "input">,
+): DigestCall {
+  assertArguments(tool, params);
+  const algorithm = algorithmArgument(params.algorithm);
+  const encoding = encodingArgument(params.encoding);
+  const options = algorithmOptions(algorithm, params, { accepted: TOOL_ARGUMENTS[tool] });
+  const digest = (input: HashInput): DigestDetails =>
+    digestDetails(algorithm.hash(input, { encoding, ...options } as HashOptions), encoding);
+  return { algorithm, options, digest };
+}
+
 /**
  * Hashes text with any registered algorithm. A KDF without a salt draws a random one and the
  * answer names it, since the digest cannot be reproduced without it.
  *
- * A list of inputs gets a digest each, with the same options.
- *
- * @param params - Algorithm, input or inputs and their encoding, digest encoding and, for a KDF,
- *   the salt in hex.
- * @returns {ToolResult<DigestDetails | DigestBatchDetails>} The digest, or one per input.
+ * @param params - Algorithm, input and its encoding, digest encoding and, for a KDF, the salt in
+ *   hex.
+ * @returns {ToolResult<DigestDetails>} The digest.
  */
-export function hashCompute(
-  params: HashComputeParams & { readonly input: string },
-): ToolResult<DigestDetails>;
-export function hashCompute(
-  params: HashComputeParams,
-): ToolResult<DigestDetails | DigestBatchDetails>;
-export function hashCompute(
-  params: HashComputeParams,
-): ToolResult<DigestDetails | DigestBatchDetails> {
-  assertArguments("hashes_compute", params);
-  const algorithm = algorithmArgument(params.algorithm);
-  const inputs = inputsArgument(params.input, params.inputEncoding);
-  const encoding = encodingArgument(params.encoding);
-  const options = algorithmOptions(algorithm, params, {
-    accepted: TOOL_ARGUMENTS.hashes_compute,
-  });
-  const digest = (input: HashInput): DigestDetails =>
-    digestDetails(algorithm.hash(input, { encoding, ...options } as HashOptions), encoding);
-  if (!inputs.list) return digestResult(digest(inputs.value));
-  assertBatchCost(algorithm, options, inputs.values.length);
+export function hashCompute(params: HashComputeParams): ToolResult<DigestDetails> {
+  const { digest } = computeCall("hashes_compute", params);
+  return digestResult(digest(inputArgument(params.input, params.inputEncoding)));
+}
+
+/**
+ * Hashes every input of a list with the same options.
+ *
+ * @param params - What `hashCompute` takes, with `inputs` for `input`.
+ * @returns {ToolResult<DigestBatchDetails>} A digest or a refusal per input.
+ */
+export function hashComputeMany(params: HashComputeManyParams): ToolResult<DigestBatchDetails> {
+  const { algorithm, options, digest } = computeCall("hashes_compute_many", params);
+  const { texts, values } = inputsArgument(params.inputs, params.inputEncoding);
+  assertBatchCost(algorithm, options, values.length);
   return digestListResult(
-    inputs.values.map((input) => settled(() => digest(input))),
-    inputs.texts,
+    values.map((input) => settled(() => digest(input))),
+    texts,
   );
 }
 
@@ -991,22 +1013,18 @@ function digestListResult(
 }
 
 /**
- * Computes an HMAC with an algorithm that offers it.
+ * Checks everything but the input of an HMAC call.
  *
- * A list of inputs gets an HMAC each under the same key.
- *
- * @param params - Algorithm, input or inputs and their encoding, key and its encoding, digest
- *   encoding, and the algorithm's own options, such as HAVAL's passes and length.
- * @returns {ToolResult<DigestDetails | DigestBatchDetails>} The HMAC, or one per input.
+ * @param tool - The tool the arguments are for.
+ * @param params - The arguments as passed.
+ * @returns {DigestCall} What authenticates an input.
  */
-export function hashHmac(
-  params: HashHmacParams & { readonly input: string },
-): ToolResult<DigestDetails>;
-export function hashHmac(params: HashHmacParams): ToolResult<DigestDetails | DigestBatchDetails>;
-export function hashHmac(params: HashHmacParams): ToolResult<DigestDetails | DigestBatchDetails> {
-  assertArguments("hashes_hmac_compute", params);
+function hmacCall(
+  tool: "hashes_hmac_compute" | "hashes_hmac_compute_many",
+  params: Omit<HashHmacParams, "input">,
+): DigestCall {
+  assertArguments(tool, params);
   const algorithm = algorithmArgument(params.algorithm);
-  const inputs = inputsArgument(params.input, params.inputEncoding);
   const key = keyArgument(params.key, params.keyEncoding);
   const encoding = encodingArgument(params.encoding);
   if (!algorithm.info().hmac) {
@@ -1015,15 +1033,78 @@ export function hashHmac(params: HashHmacParams): ToolResult<DigestDetails | Dig
   const options = algorithmOptions(
     algorithm,
     { parameters: params.parameters },
-    { accepted: TOOL_ARGUMENTS.hashes_hmac_compute, oneRound: HMAC_ONE_ROUND },
+    { accepted: TOOL_ARGUMENTS[tool], oneRound: HMAC_ONE_ROUND },
   );
-  const tag = (input: HashInput): DigestDetails =>
+  const digest = (input: HashInput): DigestDetails =>
     digestDetails(algorithm.hash(input, { ...options, encoding, key } as HashOptions), encoding);
-  if (!inputs.list) return digestResult(tag(inputs.value));
+  return { algorithm, options, digest };
+}
+
+/**
+ * Computes an HMAC with an algorithm that offers it.
+ *
+ * @param params - Algorithm, input and its encoding, key and its encoding, digest encoding, and
+ *   the algorithm's own options, such as HAVAL's passes and length.
+ * @returns {ToolResult<DigestDetails>} The HMAC.
+ */
+export function hashHmac(params: HashHmacParams): ToolResult<DigestDetails> {
+  const { digest } = hmacCall("hashes_hmac_compute", params);
+  return digestResult(digest(inputArgument(params.input, params.inputEncoding)));
+}
+
+/**
+ * Computes an HMAC of every input of a list under the same key.
+ *
+ * @param params - What `hashHmac` takes, with `inputs` for `input`.
+ * @returns {ToolResult<DigestBatchDetails>} An HMAC or a refusal per input.
+ */
+export function hashHmacMany(params: HashHmacManyParams): ToolResult<DigestBatchDetails> {
+  const { digest } = hmacCall("hashes_hmac_compute_many", params);
+  const { texts, values } = inputsArgument(params.inputs, params.inputEncoding);
   return digestListResult(
-    inputs.values.map((input) => settled(() => tag(input))),
-    inputs.texts,
+    values.map((input) => settled(() => digest(input))),
+    texts,
   );
+}
+
+type VerifyTool = "hashes_verify" | "hashes_verify_many";
+
+/** A `DigestCall` that also holds each digest against the expected one. */
+interface VerifyCall extends DigestCall<VerifyDetails> {
+  readonly expected: string;
+  /** Why no input could match, or what a prefix covered. */
+  readonly note: (items: readonly (VerifyDetails | BatchError)[]) => string | undefined;
+}
+
+/**
+ * Checks everything but the input of a verify call.
+ *
+ * @param tool - The tool the arguments are for.
+ * @param params - The arguments as passed.
+ * @returns {VerifyCall} What judges an input.
+ */
+function verifyCall(tool: VerifyTool, params: Omit<HashVerifyParams, "input">): VerifyCall {
+  assertArguments(tool, params);
+  const algorithm = algorithmArgument(params.algorithm);
+  const expected = textArgument("expected", params.expected, MAX_EXPECTED_LENGTH).trim();
+  if (expected === "") throw new InvalidOptionError("expected", "", "must not be empty");
+  const encoding = encodingArgument(params.encoding);
+  const prefix = matchArgument(params.match, params.encoding) ? digestPrefix(expected) : undefined;
+  const expectedLength = prefix?.bytes.length ?? toolExpected(expected, encoding).length;
+  const options = algorithmOptions(algorithm, params, { accepted: TOOL_ARGUMENTS[tool] });
+  assertDrawnOptions(algorithm.info(), options);
+  const digest = (input: HashInput): VerifyDetails =>
+    verdictOf(algorithm.hash(input, { encoding, ...options } as HashOptions), {
+      expected,
+      expectedLength,
+      prefix,
+    });
+  const note = (items: readonly (VerifyDetails | BatchError)[]): string | undefined => {
+    if (prefix !== undefined) return prefixText(algorithm.name(), prefix, items);
+    const mismatch = lengthMismatch(algorithm, options, items);
+    return mismatch && lengthText(tool, algorithm.name(), mismatch);
+  };
+  return { algorithm, options, digest, expected, note };
 }
 
 /**
@@ -1031,55 +1112,31 @@ export function hashHmac(params: HashHmacParams): ToolResult<DigestDetails | Dig
  * case; base64 and base64url do not. An expected digest that is not valid in its encoding is an
  * error, not a mismatch. A KDF needs the salt the expected digest was made with.
  *
- * A list of candidate inputs gets a verdict each, so one call tells which of them it was.
- *
- * @param params - Algorithm, input or inputs and their encoding, expected digest and its encoding
- *   and, for a KDF, the salt.
- * @returns {ToolResult<VerifyDetails | VerifyBatchDetails>} Whether the digests match, with both
- *   of them, or a verdict per input.
+ * @param params - Algorithm, input and its encoding, expected digest and its encoding and, for a
+ *   KDF, the salt.
+ * @returns {ToolResult<VerifyDetails>} Whether the digests match, with both of them.
  */
-export function hashVerify(
-  params: HashVerifyParams & { readonly input: string },
-): ToolResult<VerifyDetails>;
-export function hashVerify(
-  params: HashVerifyParams,
-): ToolResult<VerifyDetails | VerifyBatchDetails>;
-export function hashVerify(
-  params: HashVerifyParams,
-): ToolResult<VerifyDetails | VerifyBatchDetails> {
-  assertArguments("hashes_verify", params);
-  const algorithm = algorithmArgument(params.algorithm);
-  const inputs = inputsArgument(params.input, params.inputEncoding);
-  const expected = textArgument("expected", params.expected, MAX_EXPECTED_LENGTH).trim();
-  if (expected === "") throw new InvalidOptionError("expected", "", "must not be empty");
-  const encoding = encodingArgument(params.encoding);
-  const prefix = matchArgument(params.match, params.encoding) ? digestPrefix(expected) : undefined;
-  const expectedLength = prefix?.bytes.length ?? toolExpected(expected, encoding).length;
-  const options = algorithmOptions(algorithm, params, {
-    accepted: TOOL_ARGUMENTS.hashes_verify,
-  });
-  assertDrawnOptions(algorithm.info(), options);
-  const verdict = (input: HashInput): VerifyDetails =>
-    verdictOf(algorithm.hash(input, { encoding, ...options } as HashOptions), {
-      expected,
-      expectedLength,
-      prefix,
-    });
-  const lengthNote = (items: readonly (VerifyDetails | BatchError)[]): string | undefined => {
-    if (prefix !== undefined) return prefixText(algorithm.name(), prefix, items);
-    const mismatch = lengthMismatch(algorithm, options, items);
-    return mismatch && lengthText(algorithm.name(), mismatch);
-  };
-  if (!inputs.list) {
-    const details = verdict(inputs.value);
-    return verifyResult(details, algorithm.name(), lengthNote([details]));
-  }
-  assertBatchCost(algorithm, options, inputs.values.length);
-  const items = inputs.values.map((input) => settled(() => verdict(input)));
-  const { text, matches, hashedAny } = verifyListText(items, inputs.texts, {
+export function hashVerify(params: HashVerifyParams): ToolResult<VerifyDetails> {
+  const { algorithm, digest, note } = verifyCall("hashes_verify", params);
+  const details = digest(inputArgument(params.input, params.inputEncoding));
+  return verifyResult(details, algorithm.name(), note([details]));
+}
+
+/**
+ * Holds every candidate of a list against one expected digest, so one call tells which it was.
+ *
+ * @param params - What `hashVerify` takes, with `inputs` for `input`.
+ * @returns {ToolResult<VerifyBatchDetails>} A verdict or a refusal per input.
+ */
+export function hashVerifyMany(params: HashVerifyManyParams): ToolResult<VerifyBatchDetails> {
+  const { algorithm, options, digest, expected, note } = verifyCall("hashes_verify_many", params);
+  const { texts, values } = inputsArgument(params.inputs, params.inputEncoding);
+  assertBatchCost(algorithm, options, values.length);
+  const items = values.map((input) => settled(() => digest(input)));
+  const { text, matches, hashedAny } = verifyListText(items, texts, {
     name: algorithm.name(),
     expected,
-    note: lengthNote(items),
+    note: note(items),
   });
   return listResult(text, { expected, matches, items }, hashedAny);
 }
@@ -1172,15 +1229,16 @@ export function prefixText(
 /**
  * Names a length mismatch for a model: both lengths, then the call that gets the right one.
  *
+ * @param tool - The tool that missed, which the fix calls again.
  * @param name - The algorithm.
  * @param mismatch - The lengths and fixes.
  * @returns {string} One line.
  */
-function lengthText(name: string, mismatch: LengthMismatch): string {
+function lengthText(tool: VerifyTool, name: string, mismatch: LengthMismatch): string {
   const { expected, actual, fixes } = mismatch;
   const sizes = `The lengths differ: expected is ${counted(expected, "byte")}, ${name} gave ${actual}.`;
   return fixes.length > 0
-    ? `${sizes} Next: hashes_verify with ${fixes.map(parameterText).join(" or ")}, which gives ${expected}, or hashes_digest_identify for the other algorithms that do.`
+    ? `${sizes} Next: ${tool} with ${fixes.map(parameterText).join(" or ")}, which gives ${expected}, or hashes_digest_identify for the other algorithms that do.`
     : `${sizes} Next: hashes_digest_identify for the algorithms that give ${expected}.`;
 }
 
@@ -1373,32 +1431,27 @@ function extendResult(
 /**
  * Lists the algorithms a hash may come from, with the next call for each one this package computes.
  *
- * A list gets a block per hash and the next step once.
- *
- * @param params - The hash as found, or a list of them.
- * @returns {ToolResult<DigestIdentity | IdentifyBatchDetails>} How it was read and the candidates,
- *   most likely first, or that for every hash of the list.
+ * @param params - The hash as found.
+ * @returns {ToolResult<DigestIdentity>} How it was read and the candidates, most likely first.
  */
-export function hashDigestIdentify(
-  params: HashDigestIdentifyParams & { readonly digest: string },
-): ToolResult<DigestIdentity>;
-export function hashDigestIdentify(
-  params: HashDigestIdentifyParams,
-): ToolResult<DigestIdentity | IdentifyBatchDetails>;
-export function hashDigestIdentify(
-  params: HashDigestIdentifyParams,
-): ToolResult<DigestIdentity | IdentifyBatchDetails> {
+export function hashDigestIdentify(params: HashDigestIdentifyParams): ToolResult<DigestIdentity> {
   assertArguments("hashes_digest_identify", params);
-  if (!Array.isArray(params.digest)) {
-    const found = identifyDigest(textArgument("digest", params.digest, MAX_EXPECTED_LENGTH));
-    const { text, next } = identityBlock(found);
-    return { content: [{ type: "text", text: [text, ...next].join("\n") }], details: found };
-  }
-  const digests =
-    listArgument("digest", params.digest, {
-      items: MAX_BATCH_DIGESTS,
-      length: MAX_EXPECTED_LENGTH,
-    }) ?? [];
+  const found = identifyDigest(textArgument("digest", params.digest, MAX_EXPECTED_LENGTH));
+  const { text, next } = identityBlock(found);
+  return { content: [{ type: "text", text: [text, ...next].join("\n") }], details: found };
+}
+
+/**
+ * Identifies every hash of a list, a block each and the next step once.
+ *
+ * @param params - The hashes as found.
+ * @returns {ToolResult<IdentifyBatchDetails>} What `hashDigestIdentify` finds, per hash.
+ */
+export function hashDigestIdentifyMany(
+  params: HashDigestIdentifyManyParams,
+): ToolResult<IdentifyBatchDetails> {
+  assertArguments("hashes_digest_identify_many", params);
+  const digests = digestsArgument(params.digests);
   const blank = digests.findIndex((digest) => digest.trim() === "");
   if (blank !== -1)
     throw new InvalidOptionError(`digest ${blank + 1}`, "(empty)", "must not be empty");
@@ -1469,6 +1522,34 @@ function listArgument(
 }
 
 /**
+ * Checks a list argument the call can't leave out.
+ *
+ * @param name - The argument, for the error.
+ * @param value - The value as passed.
+ * @param limits - Most entries, and the longest entry.
+ * @returns {string[]} The entries.
+ */
+function requiredList(
+  name: string,
+  value: unknown,
+  limits: Readonly<{ items: number; length: number }>,
+): string[] {
+  const entries = listArgument(name, value, limits);
+  if (entries === undefined) throw new MissingOptionError(name);
+  return entries;
+}
+
+/**
+ * Checks the digests of a `_many` call.
+ *
+ * @param value - The list as passed.
+ * @returns {string[]} The digests.
+ */
+function digestsArgument(value: unknown): string[] {
+  return requiredList("digests", value, { items: MAX_BATCH_DIGESTS, length: MAX_EXPECTED_LENGTH });
+}
+
+/**
  * Checks an optional whole number argument against its tool bounds.
  *
  * @param name - The argument, for the error.
@@ -1485,58 +1566,37 @@ function countArgument(name: string, value: unknown, maximum: number): number | 
 }
 
 /**
- * Reads the digest argument of a search: one digest, or a list of up to `MAX_BATCH_DIGESTS`, each
- * a prefix when `match` says so.
+ * Reads how a search takes a digest: whole in its encoding, or a prefix when `match` says so.
  *
- * @param params - The digest, its encoding and how to match it, as passed.
- * @returns {SearchTarget | SearchTarget[]} The bytes or prefixes, a list for a list.
+ * @param params - The encoding and match arguments as passed.
+ * @returns {Function} Turns a digest into its bytes or prefix, named in any error.
  */
-function searchTargets(
-  params: Pick<HashDigestSearchParams, "digest" | "encoding" | "match">,
-): SearchTarget | SearchTarget[] {
-  const { digest } = params;
+function targetReader(
+  params: Pick<HashDigestSearchParams, "encoding" | "match">,
+): (text: string, name: string) => SearchTarget {
   const prefix = matchArgument(params.match, params.encoding);
   const encoding = encodingArgument(params.encoding);
-  const read = (text: string, name: string): SearchTarget =>
-    prefix ? digestPrefix(text, name) : toolExpected(text, encoding, name);
-  if (!Array.isArray(digest)) {
-    return read(textArgument("digest", digest, MAX_EXPECTED_LENGTH).trim(), "digest");
-  }
-  const digests =
-    listArgument("digest", digest, { items: MAX_BATCH_DIGESTS, length: MAX_EXPECTED_LENGTH }) ?? [];
-  return digests.map((each, index) => read(each.trim(), `digest ${index + 1}`));
+  return (text, name) =>
+    prefix ? digestPrefix(text.trim(), name) : toolExpected(text.trim(), encoding, name);
 }
 
 /**
- * Searches for the transform of the words behind a digest, or each of a list in one pass, stopping
- * at `MAX_SEARCH_HASHES` or `MAX_SEARCH_BYTES` hashed, since a long text costs more to hash.
+ * Checks what a search tries, held to `MAX_SEARCH_HASHES` and to `MAX_SEARCH_BYTES`, since a long
+ * text costs more to hash.
  *
- * @param params - The digest or digests and their encoding, the words, and what to try with them.
+ * @param params - The words and what to try with them, as passed.
  * @param onProgress - Hears the running count, as `searchDigest` reports it.
- * @returns {ToolResult<DigestSearch | DigestSearchBatch>} The recipe on a match, or what the
- * search covered, one block per digest for a list.
+ * @returns {SearchDigestOptions} The checked options.
  */
-export function hashDigestSearch(
-  params: HashDigestSearchParams & { readonly digest: string },
+function searchOptions(
+  params: Omit<HashDigestSearchParams, "digest">,
   onProgress?: SearchDigestOptions["onProgress"],
-): ToolResult<DigestSearch>;
-export function hashDigestSearch(
-  params: HashDigestSearchParams,
-  onProgress?: SearchDigestOptions["onProgress"],
-): ToolResult<DigestSearch | DigestSearchBatch>;
-export function hashDigestSearch(
-  params: HashDigestSearchParams,
-  onProgress?: SearchDigestOptions["onProgress"],
-): ToolResult<DigestSearch | DigestSearchBatch> {
-  assertArguments("hashes_digest_search", params);
-  const target = searchTargets(params);
-  const words = listArgument("words", params.words, {
-    items: MAX_SEARCH_WORDS,
-    length: MAX_WORD_LENGTH,
-  });
-  if (words === undefined) throw new MissingOptionError("words");
-  const options: SearchDigestOptions = {
-    words,
+): SearchDigestOptions {
+  return {
+    words: requiredList("words", params.words, {
+      items: MAX_SEARCH_WORDS,
+      length: MAX_WORD_LENGTH,
+    }),
     minWords: countArgument("minWords", params.minWords, MAX_SEARCH_WORDS),
     maxWords: countArgument("maxWords", params.maxWords, MAX_SEARCH_WORDS),
     joiners: listArgument("joiners", params.joiners, {
@@ -1560,9 +1620,49 @@ export function hashDigestSearch(
     byteLimit: MAX_SEARCH_BYTES,
     onProgress,
   };
-  const found = Array.isArray(target)
-    ? searchDigest(target, options)
-    : searchDigest(target, options);
+}
+
+/**
+ * Searches for the transform of the words behind a digest.
+ *
+ * @param params - The digest and its encoding, the words, and what to try with them.
+ * @param onProgress - Hears the running count, as `searchDigest` reports it.
+ * @returns {ToolResult<DigestSearch>} The recipe on a match, or what the search covered.
+ */
+export function hashDigestSearch(
+  params: HashDigestSearchParams,
+  onProgress?: SearchDigestOptions["onProgress"],
+): ToolResult<DigestSearch> {
+  assertArguments("hashes_digest_search", params);
+  const digest = textArgument("digest", params.digest, MAX_EXPECTED_LENGTH);
+  const target = targetReader(params)(digest, "digest");
+  return searchResult(searchDigest(target, searchOptions(params, onProgress)));
+}
+
+/**
+ * Searches for the transform behind each digest of a list in one pass over the words.
+ *
+ * @param params - What `hashDigestSearch` takes, with `digests` for `digest`.
+ * @returns {ToolResult<DigestSearchBatch>} What the search covered and a block per digest.
+ */
+export function hashDigestSearchMany(
+  params: HashDigestSearchManyParams,
+): ToolResult<DigestSearchBatch> {
+  assertArguments("hashes_digest_search_many", params);
+  const read = targetReader(params);
+  const targets = digestsArgument(params.digests).map((digest, index) =>
+    read(digest, `digest ${index + 1}`),
+  );
+  return searchResult(searchDigest(targets, searchOptions(params)));
+}
+
+/**
+ * The answer of a search, with what to narrow when it hit a tool limit.
+ *
+ * @param found - What the search found.
+ * @returns {ToolResult<T>} The result.
+ */
+function searchResult<T extends DigestSearch | DigestSearchBatch>(found: T): ToolResult<T> {
   const { heading, lines } = searchText(found);
   const next = found.stopped
     ? [

@@ -52,11 +52,11 @@ describe("AI SDK tools", () => {
   });
 
   it("takes a list of inputs and refuses one past the limit", async () => {
-    const schema = asSchema(hashTools.hashes_compute.inputSchema);
-    const list = await schema.validate?.({ algorithm: "md5", input: ["a", "b"] });
+    const schema = asSchema(hashTools.hashes_compute_many.inputSchema);
+    const list = await schema.validate?.({ algorithm: "md5", inputs: ["a", "b"] });
     const tooMany = await schema.validate?.({
       algorithm: "md5",
-      input: Array.from({ length: MAX_BATCH_INPUTS + 1 }, () => "x"),
+      inputs: Array.from({ length: MAX_BATCH_INPUTS + 1 }, () => "x"),
     });
 
     expect(list?.success).toBe(true);

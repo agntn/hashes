@@ -51,20 +51,36 @@ const algorithm = Type.String({
   maxLength: MAX_ALGORITHM_LENGTH,
   description: d.algorithm,
 });
-const oneInput = Type.String({ maxLength: MAX_INPUT_LENGTH });
 /**
- * The `input` argument: one text or a list of them.
+ * The `inputs` argument of a `_many` tool.
  *
- * @param description - What the tool does with it.
- * @returns {TUnion} The schema.
+ * @param description - What the tool does with them.
+ * @returns {TArray} The schema.
  */
-function inputArgument(description: string) {
-  return Type.Union([oneInput, Type.Array(oneInput, { minItems: 1, maxItems: MAX_BATCH_INPUTS })], {
+function inputsArgument(description: string) {
+  return Type.Array(Type.String({ maxLength: MAX_INPUT_LENGTH }), {
+    minItems: 1,
+    maxItems: MAX_BATCH_INPUTS,
     description,
   });
 }
 
-const input = inputArgument(d.input);
+/**
+ * The `digests` argument of a `_many` tool.
+ *
+ * @param description - What the tool does with them.
+ * @returns {TArray} The schema.
+ */
+function digestsArgument(description: string) {
+  return Type.Array(Type.String({ minLength: 1, maxLength: MAX_EXPECTED_LENGTH }), {
+    minItems: 1,
+    maxItems: MAX_BATCH_DIGESTS,
+    description,
+  });
+}
+
+const input = Type.String({ maxLength: MAX_INPUT_LENGTH, description: d.input });
+const inputs = inputsArgument(d.inputs);
 const inputEncoding = Type.Optional(Type.Enum(INPUT_ENCODINGS, { description: d.inputEncoding }));
 const encoding = Type.Optional(Type.Enum(TEXT_ENCODINGS, { description: d.encoding }));
 const salt = Type.Optional(Type.String({ pattern: SALT_PATTERN, description: d.salt }));
@@ -86,32 +102,39 @@ function parametersArgument(description: string) {
 
 const parameters = parametersArgument(d.parameters);
 
-export const hashComputeSchema = closed({
-  algorithm,
-  input,
-  inputEncoding,
-  encoding,
-  salt,
-  parameters,
+const computeSettings = { inputEncoding, encoding, salt, parameters };
+
+export const hashComputeSchema = closed({ algorithm, input, ...computeSettings });
+
+export const hashComputeManySchema = closed({ algorithm, inputs, ...computeSettings });
+
+const hmacAlgorithm = Type.String({
+  minLength: 1,
+  maxLength: MAX_ALGORITHM_LENGTH,
+  description: d.hmacAlgorithm,
 });
 
-export const hashHmacSchema = closed({
-  algorithm: Type.String({
-    minLength: 1,
-    maxLength: MAX_ALGORITHM_LENGTH,
-    description: d.hmacAlgorithm,
-  }),
-  input: inputArgument(d.hmacInput),
+const hmacSettings = {
   inputEncoding,
   key: Type.String({ maxLength: MAX_KEY_LENGTH, description: d.key }),
   keyEncoding: Type.Optional(Type.Enum(INPUT_ENCODINGS, { description: d.keyEncoding })),
   encoding,
   parameters: parametersArgument(d.hmacParameters),
+};
+
+export const hashHmacSchema = closed({
+  algorithm: hmacAlgorithm,
+  input: Type.String({ maxLength: MAX_INPUT_LENGTH, description: d.hmacInput }),
+  ...hmacSettings,
 });
 
-export const hashVerifySchema = closed({
-  algorithm,
-  input,
+export const hashHmacManySchema = closed({
+  algorithm: hmacAlgorithm,
+  inputs: inputsArgument(d.hmacInputs),
+  ...hmacSettings,
+});
+
+const verifySettings = {
   inputEncoding,
   expected: Type.String({
     minLength: 1,
@@ -122,7 +145,11 @@ export const hashVerifySchema = closed({
   match: Type.Optional(Type.Enum(DIGEST_MATCHES, { description: d.verifyMatch })),
   salt: Type.Optional(Type.String({ pattern: SALT_PATTERN, description: d.verifySalt })),
   parameters,
-});
+};
+
+export const hashVerifySchema = closed({ algorithm, input, ...verifySettings });
+
+export const hashVerifyManySchema = closed({ algorithm, inputs, ...verifySettings });
 
 const secretLength = { minimum: 0, maximum: MAX_SECRET_LENGTH } as const;
 
@@ -142,24 +169,21 @@ export const hashDigestExtendSchema = closed({
   parameters: parametersArgument(d.extendParameters),
 });
 
-const unknownDigest = Type.String({ minLength: 1, maxLength: MAX_EXPECTED_LENGTH });
-
 export const hashDigestIdentifySchema = closed({
-  digest: Type.Union(
-    [unknownDigest, Type.Array(unknownDigest, { minItems: 1, maxItems: MAX_BATCH_DIGESTS })],
-    { description: d.unknownDigest },
-  ),
+  digest: Type.String({
+    minLength: 1,
+    maxLength: MAX_EXPECTED_LENGTH,
+    description: d.unknownDigest,
+  }),
+});
+
+export const hashDigestIdentifyManySchema = closed({
+  digests: digestsArgument(d.unknownDigests),
 });
 
 const wordCount = { minimum: 1, maximum: MAX_SEARCH_WORDS } as const;
 
-const targetDigest = Type.String({ minLength: 1, maxLength: MAX_EXPECTED_LENGTH });
-
-export const hashDigestSearchSchema = closed({
-  digest: Type.Union(
-    [targetDigest, Type.Array(targetDigest, { minItems: 1, maxItems: MAX_BATCH_DIGESTS })],
-    { description: d.targetDigest },
-  ),
+const searchSettings = {
   encoding: Type.Optional(Type.Enum(TEXT_ENCODINGS, { description: d.targetEncoding })),
   match: Type.Optional(Type.Enum(DIGEST_MATCHES, { description: d.searchMatch })),
   words: Type.Array(Type.String({ minLength: 1, maxLength: MAX_WORD_LENGTH }), {
@@ -200,6 +224,20 @@ export const hashDigestSearchSchema = closed({
       description: d.chains,
     }),
   ),
+};
+
+export const hashDigestSearchSchema = closed({
+  digest: Type.String({
+    minLength: 1,
+    maxLength: MAX_EXPECTED_LENGTH,
+    description: d.targetDigest,
+  }),
+  ...searchSettings,
+});
+
+export const hashDigestSearchManySchema = closed({
+  digests: digestsArgument(d.targetDigests),
+  ...searchSettings,
 });
 
 export const hashAlgorithmsSchema = closed({
@@ -215,10 +253,15 @@ export const hashAlgorithmsSchema = closed({
 /** The tool schemas, keyed by tool name, in listing order. */
 export const toolSchemas = {
   hashes_compute: hashComputeSchema,
+  hashes_compute_many: hashComputeManySchema,
   hashes_hmac_compute: hashHmacSchema,
+  hashes_hmac_compute_many: hashHmacManySchema,
   hashes_verify: hashVerifySchema,
+  hashes_verify_many: hashVerifyManySchema,
   hashes_digest_extend: hashDigestExtendSchema,
   hashes_digest_identify: hashDigestIdentifySchema,
+  hashes_digest_identify_many: hashDigestIdentifyManySchema,
   hashes_digest_search: hashDigestSearchSchema,
+  hashes_digest_search_many: hashDigestSearchManySchema,
   hashes_algorithms: hashAlgorithmsSchema,
 };

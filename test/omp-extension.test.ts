@@ -9,15 +9,7 @@ vi.mock("@oh-my-pi/pi-coding-agent/tui", () => {
 });
 
 import hashesExtension, { preview } from "../extensions/omp/hashes.ts";
-import {
-  hashAlgorithmsSchema,
-  hashDigestExtendSchema,
-  hashDigestIdentifySchema,
-  hashDigestSearchSchema,
-  hashComputeSchema,
-  hashHmacSchema,
-  hashVerifySchema,
-} from "../extensions/shared/tool-schemas.ts";
+import { toolSchemas } from "../extensions/shared/tool-schemas.ts";
 import { Value } from "typebox/value";
 import { ToolInputError } from "@agntn/tools";
 import { TOOL_ARGUMENTS } from "../src/tool-operations.ts";
@@ -41,16 +33,6 @@ const WIDTH = 200;
 function rendered(component: unknown): string {
   return (component as { render: (width: number) => readonly string[] }).render(WIDTH).join("\n");
 }
-
-const sharedSchemas = {
-  hashes_compute: hashComputeSchema,
-  hashes_hmac_compute: hashHmacSchema,
-  hashes_verify: hashVerifySchema,
-  hashes_digest_extend: hashDigestExtendSchema,
-  hashes_digest_identify: hashDigestIdentifySchema,
-  hashes_digest_search: hashDigestSearchSchema,
-  hashes_algorithms: hashAlgorithmsSchema,
-};
 
 /** Arguments that probe each bound: the shared schema decides, a call through OMP has to agree. */
 const probes: Record<keyof typeof TOOL_ARGUMENTS, readonly unknown[]> = {
@@ -78,9 +60,14 @@ const probes: Record<keyof typeof TOOL_ARGUMENTS, readonly unknown[]> = {
     },
     { algorithm: "sha256" },
     { algorithm: "sha256", input: ["a", "b"] },
-    { algorithm: "sha256", input: [] },
-    { algorithm: "sha256", input: Array.from({ length: 65 }, () => "x") },
-    { algorithm: "sha256", input: ["a", 1] },
+  ],
+  hashes_compute_many: [
+    { algorithm: "sha256", inputs: ["a", "b"] },
+    { algorithm: "sha256", inputs: [] },
+    { algorithm: "sha256", inputs: Array.from({ length: 65 }, () => "x") },
+    { algorithm: "sha256", inputs: ["a", 1] },
+    { algorithm: "sha256", inputs: "a" },
+    { algorithm: "sha256", input: "a" },
   ],
   hashes_hmac_compute: [
     { algorithm: "sha256", input: "x", key: "" },
@@ -91,6 +78,12 @@ const probes: Record<keyof typeof TOOL_ARGUMENTS, readonly unknown[]> = {
     { algorithm: "sha256", input: "00", key: "k", inputEncoding: "binary" },
     { algorithm: "sha256", input: "x", key: "aa", keyEncoding: "hex" },
     { algorithm: "sha256", input: "x", key: "aa", keyEncoding: "base64url" },
+    { algorithm: "sha256", input: ["x"], key: "k" },
+  ],
+  hashes_hmac_compute_many: [
+    { algorithm: "sha256", inputs: ["x", "y"], key: "k" },
+    { algorithm: "sha256", inputs: ["x"] },
+    { algorithm: "sha256", inputs: [], key: "k" },
   ],
   hashes_digest_extend: [
     { algorithm: "sha256", digest: "00".repeat(32), message: "m", suffix: "s", secretLength: 6 },
@@ -143,14 +136,18 @@ const probes: Record<keyof typeof TOOL_ARGUMENTS, readonly unknown[]> = {
   ],
   hashes_digest_identify: [
     { digest: "00".repeat(16) },
-    { digest: ["00".repeat(16), "$2b$05$x"] },
-    { digest: ["00".repeat(16), ""] },
-    { digest: Array.from({ length: 17 }, () => "00") },
+    { digest: ["00".repeat(16)] },
     { digest: "$2b$05$x" },
     { digest: "" },
     { digest: "a".repeat(1_025) },
     { digest: 16 },
     {},
+  ],
+  hashes_digest_identify_many: [
+    { digests: ["00".repeat(16), "$2b$05$x"] },
+    { digests: ["00".repeat(16), ""] },
+    { digests: Array.from({ length: 17 }, () => "00") },
+    { digests: "00" },
   ],
   hashes_digest_search: [
     { digest: "00".repeat(32), words: ["a"], algorithms: ["sha256"] },
@@ -165,6 +162,13 @@ const probes: Record<keyof typeof TOOL_ARGUMENTS, readonly unknown[]> = {
     { digest: "00".repeat(32), words: ["a"], rounds: 65 },
     { digest: "00".repeat(32), words: [""] },
     { digest: "00".repeat(32) },
+    { digest: ["00".repeat(32)], words: ["a"] },
+  ],
+  hashes_digest_search_many: [
+    { digests: ["00".repeat(32), "00".repeat(16)], words: ["a"] },
+    { digests: [], words: ["a"] },
+    { digests: Array.from({ length: 17 }, () => "00".repeat(32)), words: ["a"] },
+    { digests: ["00".repeat(32)] },
   ],
   hashes_verify: [
     { algorithm: "sha256", input: "x", expected: "ab" },
@@ -183,6 +187,12 @@ const probes: Record<keyof typeof TOOL_ARGUMENTS, readonly unknown[]> = {
       parameters: { iterations: 1000 },
     },
     { algorithm: "pbkdf2", input: "x", expected: "ab", parameters: { iterations: "x".repeat(65) } },
+    { algorithm: "sha256", input: ["x"], expected: "ab" },
+  ],
+  hashes_verify_many: [
+    { algorithm: "sha256", inputs: ["x", "y"], expected: "ab" },
+    { algorithm: "sha256", inputs: ["x"] },
+    { algorithm: "sha256", inputs: [], expected: "ab" },
   ],
   hashes_algorithms: [
     {},
@@ -226,7 +236,7 @@ describe("omp hashes extension", () => {
 
   it.each(Object.entries(probes))("checks %s against the shared schema", async (name, values) => {
     const tool = await registerTool(name);
-    const shared = sharedSchemas[name as keyof typeof sharedSchemas];
+    const shared = toolSchemas[name as keyof typeof toolSchemas];
     const outcome = async (value: unknown): Promise<string> =>
       Promise.resolve(tool.execute("call-1", value, undefined, undefined, ompToolContext)).then(
         () => "ran",
@@ -326,27 +336,27 @@ describe("omp hashes extension", () => {
 
     it("counts a list on the status line instead of previewing its entries", async () => {
       const options = { expanded: false, isPartial: false };
-      const compute = await registerTool("hashes_compute");
+      const compute = await registerTool("hashes_compute_many");
       const call = rendered(
-        compute.renderCall?.({ algorithm: "sha256", input: ["a", "b", "c"] }, options, theme),
+        compute.renderCall?.({ algorithm: "sha256", inputs: ["a", "b", "c"] }, options, theme),
       );
       const digests = rendered(
         compute.renderResult?.({ content: [], details: { items: [{}, {}, {}] } }, options, theme),
       );
       const verdicts = rendered(
-        (await registerTool("hashes_verify")).renderResult?.(
+        (await registerTool("hashes_verify_many")).renderResult?.(
           { content: [], details: { matches: 1, items: [{}, {}] } },
           options,
           theme,
         ),
       );
 
-      expect(call).toBe("success(status.done) accent(Hash Compute): muted(sha256 3 inputs)");
+      expect(call).toBe("success(status.done) accent(Hash Compute Many): muted(sha256 3 inputs)");
       expect(digests).toBe(
-        "success(status.done) accent(Hash Compute) accent([read]) dim(3 digests)",
+        "success(status.done) accent(Hash Compute Many) accent([read]) dim(3 digests)",
       );
       expect(verdicts).toBe(
-        "success(status.done) accent(Hash Verify) accent([read]) dim(1 of 2 match)",
+        "success(status.done) accent(Hash Verify Many) accent([read]) dim(1 of 2 match)",
       );
     });
   });

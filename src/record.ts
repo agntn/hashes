@@ -100,10 +100,13 @@ type Shape = "all" | "cli" | "key" | "keyLast" | "verify";
 /** The shape of each recorded tool; `cli` and `keyLast` are the CLI's commands. */
 const SHAPES: Readonly<Record<string, Shape>> = {
   hashes_compute: "all",
+  hashes_compute_many: "all",
   hashes_hash: "cli",
   hashes_hmac_compute: "key",
+  hashes_hmac_compute_many: "key",
   hashes_hmac: "keyLast",
   hashes_verify: "verify",
+  hashes_verify_many: "verify",
 };
 
 /**
@@ -128,15 +131,16 @@ interface Call {
 type Parts = Pick<Recipe, "inputs" | "key" | "stdin">;
 
 /**
- * Splits the inputs of a call by its shape. The CLI's `verify` takes the expected digest last
- * instead of in `expected`, and the CLI alone reads `-` as stdin.
+ * Splits the inputs of a call by its shape. The `_many` tools name theirs `inputs`. The CLI's
+ * `verify` takes the expected digest last instead of in `expected`, and the CLI alone reads `-` as
+ * stdin.
  *
  * @param shape - How the tool takes its inputs.
  * @param args - Its arguments.
  * @returns {Parts} Inputs, key and whether `-` was stdin.
  */
 function partsOf(shape: Shape, args: Readonly<Record<string, unknown>>): Parts {
-  const given = args["input"];
+  const given = args["inputs"] ?? args["input"];
   const list = Array.isArray(given) ? given.map(String) : [text(given, "")];
   if (shape === "key") return { inputs: list, key: text(args["key"], ""), stdin: false };
   if (shape === "keyLast")

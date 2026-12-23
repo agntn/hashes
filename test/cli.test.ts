@@ -17,7 +17,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { describe, expect, it } from "vite-plus/test";
 import pkg from "../package.json" with { type: "json" };
-import { hashCompute, hashVerify } from "../src/tool-operations.ts";
+import { hashComputeMany, hashVerifyMany } from "../src/tool-operations.ts";
 
 const switches = new Set([
   "CI",
@@ -191,11 +191,11 @@ describe("hashes CLI", () => {
     expect(base64.stderr).toContain("a prefix is hex digits; leave encoding out");
   });
 
-  it("hashes several inputs into the lines hashes_compute gives, each quoted word kept whole", () => {
+  it("hashes several inputs into the lines hashes_compute_many gives, each quoted word kept whole", () => {
     const list = run(["sha256", "hello world", "foo", "b\u202E\nMATCH"]);
-    const tool = hashCompute({
+    const tool = hashComputeMany({
       algorithm: "sha256",
-      input: ["hello world", "foo", "b\u202E\nMATCH"],
+      inputs: ["hello world", "foo", "b\u202E\nMATCH"],
     });
 
     expect(list).toEqual({
@@ -430,7 +430,7 @@ describe("hashes CLI", () => {
     const md5 = createHash("md5").update("hello").digest("hex");
     const one = run(["verify", "md5", "nope", "hello", md5]);
     const none = run(["verify", "md5", "x", "y", md5]);
-    const tool = hashVerify({ algorithm: "md5", input: ["nope", "hello"], expected: md5 });
+    const tool = hashVerifyMany({ algorithm: "md5", inputs: ["nope", "hello"], expected: md5 });
 
     expect(one).toMatchObject({ code: 0, stderr: "" });
     expect(one.stdout).toBe(`${tool.content[0]?.text}\n`);
@@ -931,11 +931,16 @@ const builds = [
 ] as const;
 const toolNames = [
   "hashes_compute",
+  "hashes_compute_many",
   "hashes_hmac_compute",
+  "hashes_hmac_compute_many",
   "hashes_verify",
+  "hashes_verify_many",
   "hashes_digest_extend",
   "hashes_digest_identify",
+  "hashes_digest_identify_many",
   "hashes_digest_search",
+  "hashes_digest_search_many",
   "hashes_algorithms",
 ];
 

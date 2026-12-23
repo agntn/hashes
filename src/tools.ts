@@ -10,11 +10,16 @@ import {
 } from "../extensions/shared/tool-contract.ts";
 import {
   hashAlgorithmsSchema,
+  hashComputeManySchema,
   hashComputeSchema,
   hashDigestExtendSchema,
+  hashDigestIdentifyManySchema,
   hashDigestIdentifySchema,
+  hashDigestSearchManySchema,
   hashDigestSearchSchema,
+  hashHmacManySchema,
   hashHmacSchema,
+  hashVerifyManySchema,
   hashVerifySchema,
 } from "../extensions/shared/tool-schemas.ts";
 
@@ -41,6 +46,7 @@ export const computeTool = defineTool({
   guidelines: [
     "Default output is hex; base64 and base64url are the other encodings.",
     "For scrypt, pbkdf2 and argon2, keep the salt the answer names: hashes_verify needs it.",
+    "Two or more inputs go to hashes_compute_many in one call.",
   ],
   effect: "read",
   idempotent: false,
@@ -52,12 +58,33 @@ export const computeTool = defineTool({
   },
 });
 
+/** Not idempotent for the same reason. */
+export const computeManyTool = defineTool({
+  name: "hashes_compute_many",
+  title: TOOL_TITLES.hashes_compute_many,
+  description: TOOL_DESCRIPTIONS.hashes_compute_many,
+  snippet: "Use hashes_compute_many to hash a list of texts in one call.",
+  guidelines: [
+    "Use hashes_compute_many for two or more inputs instead of one hashes_compute call each.",
+  ],
+  effect: "read",
+  idempotent: false,
+  input: hashComputeManySchema,
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashComputeMany(params));
+  },
+});
+
 export const hmacComputeTool = defineTool({
   name: "hashes_hmac_compute",
   title: TOOL_TITLES.hashes_hmac_compute,
   description: TOOL_DESCRIPTIONS.hashes_hmac_compute,
   snippet: "Use hashes_hmac_compute for keyed hashes.",
-  guidelines: ["hashes_algorithms tells which algorithms have an HMAC mode."],
+  guidelines: [
+    "hashes_algorithms tells which algorithms have an HMAC mode.",
+    "Two or more inputs under one key go to hashes_hmac_compute_many in one call.",
+  ],
   effect: "read",
   input: hashHmacSchema,
   cli: { command: "hmac" },
@@ -67,17 +94,52 @@ export const hmacComputeTool = defineTool({
   },
 });
 
+export const hmacComputeManyTool = defineTool({
+  name: "hashes_hmac_compute_many",
+  title: TOOL_TITLES.hashes_hmac_compute_many,
+  description: TOOL_DESCRIPTIONS.hashes_hmac_compute_many,
+  snippet: "Use hashes_hmac_compute_many for keyed hashes of a list under one key.",
+  guidelines: [
+    "Use hashes_hmac_compute_many for two or more inputs instead of one hashes_hmac_compute call each.",
+  ],
+  effect: "read",
+  input: hashHmacManySchema,
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashHmacMany(params));
+  },
+});
+
 export const verifyTool = defineTool({
   name: "hashes_verify",
   title: TOOL_TITLES.hashes_verify,
   description: TOOL_DESCRIPTIONS.hashes_verify,
   snippet: "Use hashes_verify to check text against an expected digest.",
-  guidelines: ["Pass the encoding the expected digest is written in (default hex)."],
+  guidelines: [
+    "Pass the encoding the expected digest is written in (default hex).",
+    "Several candidates for one digest go to hashes_verify_many in one call.",
+  ],
   effect: "read",
   input: hashVerifySchema,
   execute: async (params) => {
     const loaded = await loadOperations();
     return unrecorded(() => loaded.hashVerify(params));
+  },
+});
+
+export const verifyManyTool = defineTool({
+  name: "hashes_verify_many",
+  title: TOOL_TITLES.hashes_verify_many,
+  description: TOOL_DESCRIPTIONS.hashes_verify_many,
+  snippet: "Use hashes_verify_many to find which of several texts gives an expected digest.",
+  guidelines: [
+    "Use hashes_verify_many for two or more candidates instead of one hashes_verify call each.",
+  ],
+  effect: "read",
+  input: hashVerifyManySchema,
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashVerifyMany(params));
   },
 });
 
@@ -110,6 +172,7 @@ export const digestIdentifyTool = defineTool({
   snippet: "Use hashes_digest_identify on a hash nobody named before guessing its algorithm.",
   guidelines: [
     "The candidates come from the shape alone. Confirm one with hashes_verify on a known input.",
+    "Two or more hashes go to hashes_digest_identify_many in one call.",
   ],
   effect: "read",
   input: hashDigestIdentifySchema,
@@ -117,6 +180,22 @@ export const digestIdentifyTool = defineTool({
   execute: async (params) => {
     const loaded = await loadOperations();
     return unrecorded(() => loaded.hashDigestIdentify(params));
+  },
+});
+
+export const digestIdentifyManyTool = defineTool({
+  name: "hashes_digest_identify_many",
+  title: TOOL_TITLES.hashes_digest_identify_many,
+  description: TOOL_DESCRIPTIONS.hashes_digest_identify_many,
+  snippet: "Use hashes_digest_identify_many on several hashes nobody named, such as a dump.",
+  guidelines: [
+    "Use hashes_digest_identify_many for two or more hashes instead of one hashes_digest_identify call each.",
+  ],
+  effect: "read",
+  input: hashDigestIdentifyManySchema,
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashDigestIdentifyMany(params));
   },
 });
 
@@ -129,6 +208,7 @@ export const digestSearchTool = defineTool({
   guidelines: [
     "Each word is used at most once per combination; leave out the lists you are unsure of to try every value.",
     "NO MATCH covers only the scope it names. Add words, joiners or rounds before calling the idea wrong.",
+    "Several digests over the same words go to hashes_digest_search_many, which hashes each text once.",
   ],
   effect: "read",
   input: hashDigestSearchSchema,
@@ -136,6 +216,23 @@ export const digestSearchTool = defineTool({
   execute: async (params) => {
     const loaded = await loadOperations();
     return unrecorded(() => loaded.hashDigestSearch(params));
+  },
+});
+
+export const digestSearchManyTool = defineTool({
+  name: "hashes_digest_search_many",
+  title: TOOL_TITLES.hashes_digest_search_many,
+  description: TOOL_DESCRIPTIONS.hashes_digest_search_many,
+  snippet:
+    "Use hashes_digest_search_many when several digests may be hashes of the same words you have.",
+  guidelines: [
+    "Use hashes_digest_search_many for two or more digests: separate hashes_digest_search calls hash the same texts again.",
+  ],
+  effect: "read",
+  input: hashDigestSearchManySchema,
+  execute: async (params) => {
+    const loaded = await loadOperations();
+    return unrecorded(() => loaded.hashDigestSearchMany(params));
   },
 });
 
@@ -165,10 +262,15 @@ export const algorithmsTool = defineTool({
 /** The hash tools in listing order, each keeping its literal name for `toAiTools`. */
 export const hashesTools = [
   computeTool,
+  computeManyTool,
   hmacComputeTool,
+  hmacComputeManyTool,
   verifyTool,
+  verifyManyTool,
   digestExtendTool,
   digestIdentifyTool,
+  digestIdentifyManyTool,
   digestSearchTool,
+  digestSearchManyTool,
   algorithmsTool,
 ] as const satisfies readonly ToolDefinition[];

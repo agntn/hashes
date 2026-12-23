@@ -35,7 +35,7 @@ const chips = entry
         .slice(0, 3)
         .map((option) => (option.required ? option.name : `${option.name}?`)),
     ]
-  : TOOLS.slice(0, 4);
+  : TOOLS.filter((tool) => !tool.endsWith("_many")).slice(0, 4);
 
 const LINE = "#262c35";
 const CORNER = "#5b636d";
