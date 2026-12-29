@@ -627,7 +627,6 @@ describe("hashes CLI", () => {
   describe("refuses a flag or an argument the command does not take", () => {
     it.each([
       { flag: "--key", args: ["sha256", "abc", "--key", "secret"] },
-      { flag: "--typo=3", args: ["sha256", "abc", "--rounds", "2", "--typo=3"] },
       { flag: "--key", args: ["verify", "sha256", "abc", sha256("abc"), "--key", "x"] },
       { flag: "--salt", args: ["hmac", "sha256", "abc", "k", "--salt", "00"] },
       { flag: "-x", args: ["info", "sha256", "-x"] },
@@ -638,6 +637,13 @@ describe("hashes CLI", () => {
       expect(refused.stderr).toMatch(
         new RegExp(`^Invalid arguments: unknown option "${flag}"; takes `, "u"),
       );
+    });
+
+    it("names the unknown flag without echoing its value", () => {
+      const refused = run(["sha256", "abc", "--rounds", "2", "--typo=private-value"]);
+      expect(refused).toMatchObject({ code: 1, stdout: "" });
+      expect(refused.stderr).toMatch(/^Invalid arguments: unknown option "--typo"; takes /u);
+      expect(refused.stderr).not.toContain("private-value");
     });
 
     it.each([

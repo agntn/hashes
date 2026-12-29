@@ -46,7 +46,13 @@ export async function callTool(
     maxMemory === undefined ? hashesTools : memoryCappedTools(maxMemory),
     "api",
   );
-  return await answerCall(serverInfo, tools, name, args, signal === undefined ? {} : { signal });
+  return await answerCall({
+    info: serverInfo,
+    tools,
+    name,
+    args,
+    context: signal === undefined ? {} : { signal },
+  });
 }
 
 /**
