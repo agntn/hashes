@@ -171,6 +171,15 @@ describe("hashes MCP server", () => {
     }
   });
 
+  it("names the missing tool even when the host caps memory", async () => {
+    const { signal } = new AbortController();
+    const result = await callTool("missing", {}, { maxMemory: 1024, signal });
+    expect(result).toEqual({
+      isError: true,
+      content: [{ type: "text", text: 'Unknown hashes tool: "missing"' }],
+    });
+  });
+
   it("refuses a KDF over a host's memory cap before it allocates anything", async () => {
     expect(kdfMemory({ algorithm: "argon2id" })).toBe(64 * 1024 * 1024);
     expect(kdfMemory({ algorithm: "scrypt", parameters: { N: 131_072 } })).toBe(128 * 1024 * 1024);
