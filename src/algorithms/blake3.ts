@@ -1,8 +1,7 @@
-/**
- * BLAKE3 in plain TypeScript, after the specification by O'Connor, Aumasson, Neves and
- * Wilcox-O'Hearn. Only the default hash mode with a 32-byte output: no keyed or derive-key mode.
- */
+/** BLAKE3 in unkeyed mode with a 32-byte digest. */
+import { wasm } from "../core/blake3-generated.ts";
 import { FixedHash } from "../core/fixed-hash.ts";
+import { loadKernel } from "../core/wasm.ts";
 
 const CHUNK_LEN = 1024;
 const BLOCK_LEN = 64;
@@ -834,13 +833,53 @@ function parentOutput(left: Uint32Array, right: Uint32Array): Output {
   return { cv: IV, block, counter: 0, blockLength: BLOCK_LEN, flags: PARENT };
 }
 
+function selectDigest() {
+  /** Leave room for the stack and copy whole groups of four. */
+  const batchSize = 60 * CHUNK_LEN;
+  const kernel = loadKernel(wasm);
+  if (!kernel) return digestTS;
+  const { memory, run } = kernel as {
+    memory: WebAssembly.Memory;
+    run: (index: number, length: number, more: number) => void;
+  };
+  const page = new Uint8Array(memory.buffer);
+  const digest = page.subarray(0, 32);
+  return (data: Uint8Array) => {
+    const length = data.length;
+    try {
+      const { buffer, byteOffset } = data;
+      for (let offset = 0; offset < length; offset += batchSize) {
+        const size = Math.min(batchSize, length - offset);
+        const batch = size === length ? data : new Uint8Array(buffer, byteOffset + offset, size);
+        page.set(batch, CHUNK_LEN);
+        const tail = size % BLOCK_LEN;
+        if (tail) page.fill(0, CHUNK_LEN + size, CHUNK_LEN + size + BLOCK_LEN - tail);
+        run(offset / CHUNK_LEN, size, Number(offset + size < length));
+      }
+      return new Uint8Array(digest);
+    } finally {
+      page.fill(0, 0, CHUNK_LEN + Math.min(length, batchSize));
+    }
+  };
+}
+
+let digestKernel: typeof digestTS | undefined;
+
 /**
- * Computes BLAKE3 with a 32-byte output.
+ * Short messages skip WASM compilation.
  *
  * @param data - Bytes to hash.
- * @returns {Uint8Array} The hash.
+ * @returns {Uint8Array} The 32-byte digest.
  */
 export function blake3(data: Uint8Array): Uint8Array {
+  /** The stack fits 28 pending subtrees plus four fresh leaves. */
+  const maxChunks = 2 ** 30;
+  if (data.length < 4 * CHUNK_LEN || data.length > maxChunks * CHUNK_LEN) return digestTS(data);
+  digestKernel ??= selectDigest();
+  return digestKernel(data);
+}
+
+function digestTS(data: Uint8Array): Uint8Array {
   const chunks = Math.max(1, Math.ceil(data.length / CHUNK_LEN));
   const stack: Uint32Array[] = [];
   for (let index = 0; index < chunks - 1; index++) {
