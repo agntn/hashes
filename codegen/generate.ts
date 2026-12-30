@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import wabt from "wabt";
 import { blake2b } from "./blake2b.ts";
+import { blake3 } from "./blake3.ts";
 import { keccak } from "./keccak.ts";
 import { typescript } from "./typescript.ts";
 import { wat } from "./wat.ts";
@@ -57,3 +58,5 @@ generate(
 
 ${compressor.typescript}`,
 );
+
+generate("blake3", `export const wasm = "${assemble("blake3", blake3())}";`);
