@@ -1,8 +1,16 @@
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  DefaultPackageManager,
+  loadSkills,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import { Value } from "typebox/value";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import { MAX_ALGORITHM_LENGTH, TOOL_ARGUMENTS } from "../src/tool-operations.ts";
 import { loadPiExtension } from "./fixtures/pi-host.ts";
@@ -10,6 +18,34 @@ import { loadPiExtension } from "./fixtures/pi-host.ts";
 const extensionPath = fileURLToPath(new URL("../extensions/pi/hashes.ts", import.meta.url));
 
 describe("pi hashes extension", () => {
+  it("discovers the packaged skills without diagnostics", async () => {
+    const root = mkdtempSync(join(tmpdir(), "hashes-skills-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const manager = new DefaultPackageManager({
+      cwd: root,
+      agentDir: root,
+      settingsManager: SettingsManager.inMemory(),
+    });
+    const resources = await manager.resolveExtensionSources([join(import.meta.dirname, "..")]);
+    const { skills, diagnostics } = loadSkills({
+      cwd: root,
+      agentDir: root,
+      includeDefaults: false,
+      skillPaths: resources.skills.filter((skill) => skill.enabled).map((skill) => skill.path),
+    });
+
+    expect(diagnostics).toEqual([]);
+    expect(skills.map((skill) => skill.name)).toEqual(
+      expect.arrayContaining([
+        "hashes-checksum",
+        "hashes-files",
+        "hashes-hmac",
+        "hashes-kdf",
+        "hashes-library",
+      ]),
+    );
+  });
+
   it("registers the four hash tools and nothing else", async () => {
     const host = await loadPiExtension(extensionPath);
 
