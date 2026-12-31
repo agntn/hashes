@@ -9,8 +9,14 @@ import { promisify } from "node:util";
 import { applyMigrations, open } from "@agntn/databases";
 import { read } from "@agntn/databases/sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { builtinAlgorithms, create, type Argon2Options, type ScryptOptions } from "../src/index.ts";
-import { OPTION_COLUMNS } from "../src/record.ts";
+import {
+  builtinAlgorithms,
+  create,
+  type Argon2Options,
+  type ScryptOptions,
+  type ShakeOptions,
+} from "../src/index.ts";
+import { OPTION_COLUMNS, type RecordedTools, type Source } from "../src/record.ts";
 import { loadPiExtension } from "./fixtures/pi-host.ts";
 
 const run = promisify(execFile);
@@ -48,9 +54,7 @@ const library = async (): Promise<{
 };
 
 /* A fresh copy of the module, so each test opens its own file. */
-const tools = async (
-  source: import("../src/record.ts").Source = "api",
-): Promise<ReturnType<typeof import("../src/record.ts").recordedTools>> =>
+const tools = async (source: Source = "api"): Promise<RecordedTools> =>
   (await import("../src/record.ts")).recordedTools(source);
 
 beforeEach(async () => {
@@ -63,6 +67,206 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllEnvs();
   await rm(data, { recursive: true, force: true });
+});
+
+describe("local lookup", () => {
+  it("finds queued hashes with their first dates without adding a source or a row", async () => {
+    const { create: fresh } = await library();
+    const { callTool } = await import("../src/mcp.ts");
+    fresh("sha256").hash("abc", { encoding: "base64" });
+    fresh("md5").hash("abc");
+    const result = await callTool("hashes_lookup", { input: "abc" }, { maxMemory: 1024 });
+
+    const { rows: saved } = await read(tableFile(), { sql: "SELECT at FROM hashes ORDER BY id" });
+    const [shaDate, md5Date] = saved.map(([at]) => String(at));
+    const md5 = createHash("md5").update("abc").digest("hex");
+    expect(result.content).toEqual([
+      { type: "text", text: `${shaDate}  sha256  ${abc}\n${md5Date}  md5  ${md5}` },
+    ]);
+    const env = { ...process.env, XDG_DATA_HOME: data, HASHES_RECORD: "" };
+    const { stdout } = await run(process.execPath, [cli, "lookup", "abc", "--json"], { env });
+    expect(JSON.parse(stdout)).toEqual({
+      items: [
+        { algorithm: "sha256", digest: abc, at: shaDate },
+        { algorithm: "md5", digest: md5, at: md5Date },
+      ],
+    });
+    expect(await rows()).toMatchObject([{ sources: '["api"]' }, { sources: '["api"]' }]);
+  });
+
+  it("finds the saved input and its recipe from a digest", async () => {
+    const { create: fresh } = await library();
+    const { callTool } = await import("../src/mcp.ts");
+    const { hashLookupTool } = await import("../src/ai.ts");
+    const options = { toolCallId: "lookup", messages: [], context: undefined };
+    fresh("sha256").hash("abc");
+    fresh("sha256").hash(new TextEncoder().encode("abc"));
+    const twice = createHash("sha256").update(Buffer.from(abc, "hex")).digest("hex");
+    fresh("sha256").hash("abc", { rounds: 2 });
+    const miss = await callTool("hashes_lookup", { digest: "00".repeat(32) });
+    expect(miss.content).toEqual([{ type: "text", text: "No saved input for this digest." }]);
+
+    const env = { ...process.env, XDG_DATA_HOME: data, HASHES_RECORD: "" };
+    const args = [cli, "lookup", "--digest", abc.toUpperCase(), "--json"];
+    const { stdout } = await run(process.execPath, args, { env });
+    expect(JSON.parse(stdout)).toMatchObject({
+      items: [
+        { algorithm: "sha256", input: "abc", inputEncoding: "utf8" },
+        { algorithm: "sha256", input: "616263", inputEncoding: "hex" },
+      ],
+    });
+    expect(await hashLookupTool.execute?.({ digest: twice }, options)).toMatchObject({
+      items: [{ algorithm: "sha256", options: { rounds: 2, chain: "bytes" }, input: "abc" }],
+    });
+    const text = await callTool("hashes_lookup", { digest: twice });
+    expect(text.content[0]).toHaveProperty(
+      "text",
+      expect.stringMatching(/^\S+Z {2}sha256 rounds=2 chain=bytes {2}utf8 {2}"abc"$/u),
+    );
+    expect(await rows()).toHaveLength(3);
+  });
+
+  it("keeps a saved input on one line and long ones out of the answer", async () => {
+    const { create: fresh } = await library();
+    const { callTool } = await import("../src/mcp.ts");
+    const forged = "a\n2026-01-01T00:00:00.000Z  md5\u202E";
+    const lines = fresh("sha256").hash(forged).digest;
+    const long = fresh("sha256").hash("é".repeat(2049)).digest;
+
+    const quotedLine = await callTool("hashes_lookup", { digest: lines });
+    expect(quotedLine.content[0]).toHaveProperty(
+      "text",
+      expect.stringMatching(/^[^\n]+"a\\n2026-01-01T00:00:00\.000Z {2}md5\\u202e"$/u),
+    );
+    const tooLong = await callTool("hashes_lookup", { digest: long });
+    expect(tooLong.content[0]).toHaveProperty(
+      "text",
+      expect.stringContaining("(input exceeds 4096 bytes)"),
+    );
+  });
+
+  it("leaves keyed and derived rows out of a search by digest", async () => {
+    const [compute, , hmac] = await tools();
+    await hmac.execute({ algorithm: "sha256", input: "abc", key: "not for lookup" }, {});
+    await compute.execute({ algorithm: "hkdf", input: "abc" }, {});
+    await compute.execute({ algorithm: "ntlm", input: "abc" }, {});
+    const { rows: saved } = await read(tableFile(), { sql: "SELECT digest FROM hashes" });
+    expect(saved).toHaveLength(3);
+    const lookup = (await tools()).find((tool) => tool.name === "hashes_lookup")!;
+    for (const [digest] of saved) {
+      const { details } = await lookup.execute({ digest: String(digest) }, {});
+      expect(details).toEqual({ items: [] });
+    }
+  });
+
+  it("does not create even a directory on a miss", async () => {
+    const { callTool } = await import("../src/mcp.ts");
+    const result = await callTool("hashes_lookup", { input: "" });
+
+    expect(result.content).toEqual([{ type: "text", text: "No saved hashes for this input." }]);
+    await callTool("hashes_lookup", { digest: abc });
+    await expect(stat(dirname(tableFile()))).rejects.toThrow("ENOENT");
+  });
+
+  it("matches the recorded spelling and encoding, never a pattern or a keyed result", async () => {
+    const [compute, , hmac] = await tools();
+    await compute.execute({ algorithm: "sha256", input: "616263", inputEncoding: "hex" }, {});
+    await compute.execute({ algorithm: "md5", input: "616263" }, {});
+    await hmac.execute({ algorithm: "sha256", input: "616263", key: "not for lookup" }, {});
+    await compute.execute({ algorithm: "hkdf", input: "616263" }, {});
+    await compute.execute({ algorithm: "ntlm", input: "616263" }, {});
+    const { hashLookupTool } = await import("../src/ai.ts");
+    const options = { toolCallId: "lookup", messages: [], context: undefined };
+    const lookup = async (input: string, inputEncoding: "utf8" | "hex" = "utf8") =>
+      hashLookupTool.execute?.({ input, inputEncoding }, options);
+
+    expect(await lookup("616263", "hex")).toMatchObject({
+      items: [{ algorithm: "sha256", digest: abc }],
+    });
+    expect(await lookup("616263")).toMatchObject({ items: [{ algorithm: "md5" }] });
+    for (const miss of [" 616263", "616263 ", "%", "' OR 1=1 --", "abc"]) {
+      expect(await lookup(miss)).toMatchObject({ items: [] });
+    }
+  });
+
+  it("keeps oversized SHAKE results out of answers without hiding the row", async () => {
+    const { create: fresh } = await library();
+    const { hashLookupTool } = await import("../src/ai.ts");
+    const options: ShakeOptions = { outputLength: 1025 };
+    fresh("shake128").hash("abc", options);
+
+    const answer = await hashLookupTool.execute?.(
+      { input: "abc" },
+      { toolCallId: "lookup", messages: [], context: undefined },
+    );
+    expect(answer).toMatchObject({ items: [{ algorithm: "shake128", digest: null }] });
+    expect(answer).toHaveProperty("text", expect.stringContaining("digest exceeds 1024 bytes"));
+  });
+
+  it("rejects malformed arguments even without a host validator", async () => {
+    const lookup = (await tools()).find((tool) => tool.name === "hashes_lookup")!;
+    await expect(lookup.execute({ input: "a", inputEncoding: "hex" }, {})).rejects.toThrow(
+      "hex digit pairs",
+    );
+    await expect(lookup.execute({ input: "abc", after: 0 }, {})).rejects.toThrow("after");
+    await expect(lookup.execute({}, {})).rejects.toThrow("input or digest");
+    await expect(lookup.execute({ digest: `0x${abc}` }, {})).rejects.toThrow("0x prefix");
+    await expect(lookup.execute({ digest: " " }, {})).rejects.toThrow("must not be empty");
+    await expect(lookup.execute({ input: "abc", digest: abc }, {})).rejects.toThrow("either");
+    expect(await lookup.execute({ input: "", digest: abc }, {})).toMatchObject({
+      details: { items: [] },
+    });
+    await expect(lookup.execute({ input: "a".repeat(1_000_001) }, {})).rejects.toThrow(
+      "at most 1000000",
+    );
+    await expect(stat(dirname(tableFile()))).rejects.toThrow("ENOENT");
+  });
+
+  it("pages past unrelated rows and leaves no cursor on the last page", async () => {
+    const { create: fresh } = await library();
+    const { hashLookupTool } = await import("../src/ai.ts");
+    const options = { toolCallId: "lookup", messages: [], context: undefined };
+    fresh("md5").hash("unrelated");
+    for (let rounds = 1; rounds <= 10; rounds++) fresh("sha256").hash("abc", { rounds });
+    fresh("md5").hash("abc");
+
+    const first = await hashLookupTool.execute?.({ input: "abc" }, options);
+    expect(first).toHaveProperty("nextAfter", 11);
+    expect(first).toHaveProperty("text", expect.stringContaining("after=11"));
+    const last = await hashLookupTool.execute?.({ input: "abc", after: 11 }, options);
+    expect(last).toMatchObject({ items: [{ algorithm: "md5" }] });
+    expect(last).not.toHaveProperty("nextAfter");
+  });
+
+  it("refuses a disabled surface even when another one saved the input", async () => {
+    const [compute] = await tools("cli");
+    await compute.execute({ algorithm: "sha256", input: "abc" }, {});
+    const { callTool } = await import("../src/mcp.ts");
+    vi.stubEnv("HASHES_RECORD_API", "0");
+    const disabled = await callTool("hashes_lookup", { input: "abc" });
+    expect(disabled.isError).toBe(true);
+    expect(disabled.content[0]).toHaveProperty(
+      "text",
+      expect.stringContaining("HASHES_RECORD_API"),
+    );
+    vi.stubEnv("HASHES_RECORD_API", "");
+    const enabled = await callTool("hashes_lookup", { input: "abc" });
+    expect(enabled.content[0]).toHaveProperty("text", expect.stringContaining(abc));
+    vi.stubEnv("HASHES_RECORD", "0");
+    expect(await callTool("hashes_lookup", { input: "abc" })).toEqual(disabled);
+  });
+
+  it("distinguishes an unreadable database from an empty result without exposing its path", async () => {
+    await mkdir(dirname(tableFile()));
+    await writeFile(tableFile(), "not a database");
+    const { callTool } = await import("../src/mcp.ts");
+    const result = await callTool("hashes_lookup", { input: "private input" });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]).toHaveProperty("text", expect.stringContaining("Cannot read"));
+    expect(JSON.stringify(result)).not.toContain(data);
+    expect(JSON.stringify(result)).not.toContain("private input");
+  });
 });
 
 describe("hashes table", () => {
@@ -477,6 +681,10 @@ describe("hashes table", () => {
       const file = [cli, "hash", "sha256", "--file", join(consumer, "abc.txt")];
       const env = { ...process.env, ...on };
       expect((await run(process.execPath, file, { env })).stdout).toContain(abc);
+      await expect(run(process.execPath, [cli, "lookup", "abc"], { env })).rejects.toMatchObject({
+        code: 1,
+        stderr: "Lookup needs @agntn/databases installed next to @agntn/hashes\n",
+      });
     } finally {
       await rm(consumer, { recursive: true, force: true });
     }

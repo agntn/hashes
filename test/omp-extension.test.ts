@@ -204,6 +204,19 @@ const probes: Record<keyof typeof TOOL_ARGUMENTS, readonly unknown[]> = {
     { algorithm: "" },
     { limit: 1 },
   ],
+  hashes_lookup: [
+    { input: "" },
+    { input: "00", inputEncoding: "hex", after: 1 },
+    { input: "x", inputEncoding: "binary" },
+    { input: "x", after: 0 },
+    { input: "x", after: 1.5 },
+    { input: "x", after: Number.MAX_SAFE_INTEGER + 1 },
+    { input: "x", algorithm: "sha256" },
+    { digest: "00", after: 1 },
+    { digest: "" },
+    { digest: "0".repeat(2049) },
+    {},
+  ],
 };
 
 describe("preview", () => {
@@ -226,7 +239,7 @@ describe("preview", () => {
 });
 
 describe("omp hashes extension", () => {
-  it("registers the four hash tools with read approval", async () => {
+  it("registers the hash tools with read approval", async () => {
     const host = await registerOmpExtension(hashesExtension);
 
     expect([...host.tools.keys()]).toEqual(Object.keys(TOOL_ARGUMENTS));

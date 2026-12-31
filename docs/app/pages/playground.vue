@@ -54,7 +54,7 @@ defineOgImage(
           <div>
             <dt>Tools</dt>
             <dd>{{ TOOLS.length }}</dd>
-            <dd class="hero-metric-sub">same as MCP, Pi and OMP</dd>
+            <dd class="hero-metric-sub">shared with MCP, Pi and OMP</dd>
           </div>
           <div>
             <dt>Algorithms</dt>

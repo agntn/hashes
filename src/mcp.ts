@@ -6,12 +6,15 @@ import {
 } from "@agntn/tools/mcp";
 import type { CallToolResult, Server, Tool } from "@modelcontextprotocol/server";
 import { MAX_SCRYPT_MEMORY } from "../extensions/shared/tool-contract.ts";
-import { recordHashes, recordedTools } from "./record.ts";
+import { recordedTools } from "./record.ts";
 import { serverInfo } from "./server-info.ts";
 import { hashesTools } from "./tools.ts";
 
+const localTools = recordedTools("mcp");
+const apiTools = recordedTools("api");
+
 /** The `tools/list` entries `hashes mcp` answers with. */
-export const toolListings: readonly Tool[] = hashesTools.map((tool) => ({
+export const toolListings: readonly Tool[] = localTools.map((tool) => ({
   name: tool.name,
   title: tool.title,
   description: tool.description,
@@ -42,10 +45,8 @@ export async function callTool(
   options: Readonly<CallToolOptions> = {},
 ): Promise<CallToolResult> {
   const { signal, maxMemory } = options;
-  const tools = recordHashes(
-    maxMemory === undefined ? hashesTools : memoryCappedTools(maxMemory),
-    "api",
-  );
+  const tools =
+    maxMemory === undefined ? apiTools : recordedTools("api", memoryCappedTools(maxMemory));
   return await answerCall({
     info: serverInfo,
     tools,
@@ -56,7 +57,7 @@ export async function callTool(
 }
 
 /**
- * The tools with every KDF held to `maxMemory` bytes, for a host as tight as a Workers isolate.
+ * The portable tools, without local history, for a host as tight as a Workers isolate.
  *
  * @param {number} maxMemory - Most bytes a KDF may fill.
  * @returns {ToolDefinition[]} The tools in `hashesTools` order; a costlier KDF never allocates.
@@ -101,6 +102,6 @@ async function overMemory(
  * @param {readonly ToolDefinition[]} [tools] - The tools to serve, recorded as `mcp` unless given.
  * @returns {Server} Unconnected MCP server.
  */
-export function createMcpServer(tools: readonly ToolDefinition[] = recordedTools("mcp")): Server {
+export function createMcpServer(tools: readonly ToolDefinition[] = localTools): Server {
   return createToolServer(serverInfo, tools);
 }

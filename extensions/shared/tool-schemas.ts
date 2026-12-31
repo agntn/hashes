@@ -14,6 +14,7 @@ import {
   MAX_BATCH_DIGESTS,
   MAX_BATCH_INPUTS,
   MAX_EXPECTED_LENGTH,
+  MAX_LOOKUP_DIGEST_LENGTH,
   MAX_FAMILY_LENGTH,
   MAX_INPUT_LENGTH,
   MAX_KEY_LENGTH,
@@ -250,6 +251,21 @@ export const hashAlgorithmsSchema = closed({
   ),
 });
 
+export const hashLookupSchema = closed({
+  input: Type.Optional(Type.String({ maxLength: MAX_INPUT_LENGTH, description: d.lookupInput })),
+  inputEncoding: Type.Optional(Type.Enum(INPUT_ENCODINGS, { description: d.lookupEncoding })),
+  digest: Type.Optional(
+    Type.String({
+      minLength: 1,
+      maxLength: MAX_LOOKUP_DIGEST_LENGTH,
+      description: d.lookupDigest,
+    }),
+  ),
+  after: Type.Optional(
+    Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: d.after }),
+  ),
+});
+
 /** The tool schemas, keyed by tool name, in listing order. */
 export const toolSchemas = {
   hashes_compute: hashComputeSchema,
@@ -264,4 +280,5 @@ export const toolSchemas = {
   hashes_digest_search: hashDigestSearchSchema,
   hashes_digest_search_many: hashDigestSearchManySchema,
   hashes_algorithms: hashAlgorithmsSchema,
+  hashes_lookup: hashLookupSchema,
 };

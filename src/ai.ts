@@ -1,11 +1,10 @@
 /** Vercel AI SDK tool surface over the shared hash tool definitions. */
 
 import { toAiTools, type AiTools } from "@agntn/tools/ai";
-import { recordedTools } from "./record.ts";
-import type { hashesTools } from "./tools.ts";
+import { recordedTools, type RecordedTools } from "./record.ts";
 
 /** Every hash tool, keyed by the name MCP, Pi and OMP use for it, so a new tool can't miss it. */
-export const hashTools: AiTools<typeof hashesTools> = toAiTools(recordedTools("ai-sdk"));
+export const hashTools: AiTools<RecordedTools> = toAiTools(recordedTools("ai-sdk"));
 
 export const hashComputeTool = hashTools.hashes_compute;
 export const hashComputeManyTool = hashTools.hashes_compute_many;
@@ -19,3 +18,4 @@ export const hashDigestIdentifyManyTool = hashTools.hashes_digest_identify_many;
 export const hashDigestSearchTool = hashTools.hashes_digest_search;
 export const hashDigestSearchManyTool = hashTools.hashes_digest_search_many;
 export const hashAlgorithmsTool = hashTools.hashes_algorithms;
+export const hashLookupTool = hashTools.hashes_lookup;

@@ -69,7 +69,9 @@ async function cardHook(): Promise<CardHook> {
 }
 
 describe("docs MCP tools", () => {
-  it("puts every hash tool and the pitch on the discovery card", async () => {
+  const hosted = toolListings.filter((tool) => tool.name !== "hashes_lookup");
+
+  it("leaves local history off the discovery card", async () => {
     const card: Record<string, unknown> = {
       serverInfo: { name: "@agntn/hashes", homepage: "https://hashes.agntn.dev" },
       tools: [{ name: "get-page" }, { name: "list-pages" }],
@@ -78,7 +80,7 @@ describe("docs MCP tools", () => {
     expect((card.tools as { name: string }[]).map((tool) => tool.name)).toEqual([
       "get-page",
       "list-pages",
-      ...toolListings.map((tool) => tool.name),
+      ...hosted.map((tool) => tool.name),
     ]);
     expect(card.serverInfo).toMatchObject({
       name: serverInfo.name,
@@ -88,11 +90,11 @@ describe("docs MCP tools", () => {
     });
   });
 
-  it("serves every tool `hashes mcp` lists after the Docus page tools", async () => {
+  it("serves the same schemas as stdio except for local history", async () => {
     expect((await docsTools()).map((tool) => tool.name)).toEqual([
       "list-pages",
       "get-page",
-      ...toolListings.map((tool) => tool.name),
+      ...hosted.map((tool) => tool.name),
     ]);
     const listed = (await (await docsClient()).listTools()).tools;
     /* SDK v1 adds `$schema` to every listed schema; the rest is the listing as written. */
@@ -100,9 +102,7 @@ describe("docs MCP tools", () => {
       name,
       schema: { ...inputSchema, $schema: undefined },
     }));
-    expect(schemas).toEqual(
-      toolListings.map(({ name, inputSchema }) => ({ name, schema: inputSchema })),
-    );
+    expect(schemas).toEqual(hosted.map(({ name, inputSchema }) => ({ name, schema: inputSchema })));
   });
 
   it("reads a call without arguments as `{}`, like `hashes mcp`", async () => {

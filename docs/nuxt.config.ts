@@ -48,7 +48,7 @@ export default defineNuxtConfig({
     sections: [
       {
         title: "MCP Server",
-        description: "The tools of `hashes mcp` and the page tools of this site over Streamable HTTP.",
+        description: "Hash and read the docs over Streamable HTTP. Saved hashes stay local.",
         links: [
           {
             title: "MCP endpoint",

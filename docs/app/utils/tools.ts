@@ -11,8 +11,8 @@ import {
   type ToolName,
 } from "#tool-operations";
 
-/** Every agent tool. Same names over MCP, Pi, OMP and the AI SDK. */
-export const TOOLS = Object.keys(TOOL_ARGUMENTS) as ToolName[];
+/** Only the tools the browser and the hosted MCP server share with local agents. */
+export const TOOLS = Object.keys(TOOL_ARGUMENTS).filter((name) => name !== "hashes_lookup") as ToolName[];
 
 /**
  * The text `hashes_compute` hands a model, from the executor the tools run.
