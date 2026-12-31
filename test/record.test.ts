@@ -231,6 +231,12 @@ describe("local lookup", () => {
     fresh("md5").hash("abc");
 
     const first = await hashLookupTool.execute?.({ input: "abc" }, options);
+    const plain = { algorithm: "sha256", digest: abc };
+    const repeated = Array.from({ length: 9 }, (_, i) => ({
+      algorithm: "sha256",
+      options: { rounds: i + 2, chain: "bytes" },
+    }));
+    expect(first).toMatchObject({ items: [plain, ...repeated] });
     expect(first).toHaveProperty("nextAfter", 11);
     expect(first).toHaveProperty("text", expect.stringContaining("after=11"));
     const last = await hashLookupTool.execute?.({ input: "abc", after: 11 }, options);

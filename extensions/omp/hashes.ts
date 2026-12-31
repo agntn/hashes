@@ -117,7 +117,7 @@ const renderers: Readonly<Record<string, OmpRenderers>> = {
   hashes_verify: verdictRenderers,
   hashes_verify_many: verdictRenderers,
   hashes_lookup: {
-    describeCall: (args) => args["digest"] ?? args["inputEncoding"] ?? "utf8",
+    describeCall: (args) => preview(args["digest"] ?? args["input"]),
     describeResult: (result) => {
       const items = listItems(result);
       return items === undefined ? [] : [`saved: ${items.length}`];

@@ -317,6 +317,15 @@ describe("omp hashes extension", () => {
       },
     );
 
+    it("names what a lookup searches for", async () => {
+      const lookup = await registerTool("hashes_lookup");
+      const call = (args: Readonly<Record<string, string>>) =>
+        rendered(lookup.renderCall?.(args, { expanded: false, isPartial: false }, theme));
+
+      expect(call({ input: "abc" })).toContain("accent(Hash Lookup): muted(abc)");
+      expect(call({ digest: "ab".repeat(32) })).toContain(`muted(${"ab".repeat(19)}a…)`);
+    });
+
     it("summarizes a digest, a verdict and a listing, and nothing for an error", async () => {
       const digest = rendered(
         (await registerTool("hashes_compute")).renderResult?.(
