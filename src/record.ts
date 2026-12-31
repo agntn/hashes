@@ -5,8 +5,19 @@
  * entry still imports anywhere, and a host without a disk keeps none.
  */
 
-import type { ToolDefinition, ToolResult } from "@agntn/tools";
-import { recordingReady, unrecorded, type LibraryDigest, type Source } from "./core/recording.ts";
+import { defineTool, type ToolDefinition, type ToolResult } from "@agntn/tools";
+import { TOOL_DESCRIPTIONS, TOOL_TITLES } from "../extensions/shared/tool-contract.ts";
+import { hashLookupSchema } from "../extensions/shared/tool-schemas.ts";
+import { HashError } from "./core/errors.ts";
+import {
+  recordingOn,
+  recordingReady,
+  recordSwitch,
+  unrecorded,
+  type LibraryDigest,
+  type Source,
+} from "./core/recording.ts";
+import type { LookupDetails } from "./lookup.ts";
 import { hashesTools } from "./tools.ts";
 
 export type { Source } from "./core/recording.ts";
@@ -459,12 +470,53 @@ export function recordHashes<const T extends readonly ToolDefinition[]>(
   return wrapped as unknown as T;
 }
 
+/** Local tools keep their literal names and result types for the AI SDK. */
+export type RecordedTools = readonly [
+  ...typeof hashesTools,
+  ToolDefinition<typeof hashLookupSchema, LookupDetails, "hashes_lookup">,
+];
+
 /**
- * The hash tools, each digest they give stored.
+ * Binds local lookup to the surface's recording switch.
  *
  * @param source - The surface they serve.
- * @returns {typeof hashesTools} `hashesTools`, recorded.
+ * @param tools - The host may have tightened the KDF memory limit.
+ * @returns {RecordedTools} The recorded tools and the read-only lookup.
  */
-export function recordedTools(source: Source): typeof hashesTools {
-  return recordHashes(hashesTools, source);
+export function recordedTools(
+  source: Source,
+  tools: readonly ToolDefinition[],
+): readonly ToolDefinition[];
+export function recordedTools(source: Source): RecordedTools;
+export function recordedTools(
+  source: Source,
+  tools: readonly ToolDefinition[] = hashesTools,
+): readonly ToolDefinition[] {
+  const lookup = defineTool({
+    name: "hashes_lookup",
+    title: TOOL_TITLES.hashes_lookup,
+    description: TOOL_DESCRIPTIONS.hashes_lookup,
+    snippet:
+      "Use hashes_lookup to find a saved digest by its input, or a saved input by its digest.",
+    effect: "read",
+    input: hashLookupSchema,
+    cli: {
+      positional: ["input"],
+      description: "Look up saved hashes by input, or saved inputs with --digest",
+    },
+    execute: async (params, { signal }) => {
+      if (!recordingOn(source)) {
+        throw new HashError(
+          `Lookup needs local recording. Check HASHES_RECORD and ${recordSwitch(source)}.`,
+        );
+      }
+      if (!globalThis.process?.getBuiltinModule?.("node:fs")) {
+        throw new HashError("Lookup needs a local filesystem");
+      }
+      /** Bun can read SQLite without the writer's findPackageJSON check. */
+      const { hashLookup } = await import("./lookup.ts");
+      return hashLookup(params, { path: await tablePath(), signal });
+    },
+  });
+  return [...recordHashes(tools, source), lookup];
 }

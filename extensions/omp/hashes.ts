@@ -116,6 +116,13 @@ const renderers: Readonly<Record<string, OmpRenderers>> = {
   hashes_hmac_compute_many: digestRenderers,
   hashes_verify: verdictRenderers,
   hashes_verify_many: verdictRenderers,
+  hashes_lookup: {
+    describeCall: (args) => preview(args["digest"] ?? args["input"]),
+    describeResult: (result) => {
+      const items = listItems(result);
+      return items === undefined ? [] : [`saved: ${items.length}`];
+    },
+  },
   hashes_algorithms: {
     describeCall: (args) => args["algorithm"] ?? args["family"] ?? args["category"] ?? "",
     describeResult: describeListing,

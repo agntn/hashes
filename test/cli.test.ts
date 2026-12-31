@@ -60,6 +60,7 @@ describe("hashes CLI", () => {
       "identify",
       "search",
       "algorithms, info",
+      "lookup",
       "manifest",
       "check",
       "mcp",
@@ -948,6 +949,7 @@ const toolNames = [
   "hashes_digest_search",
   "hashes_digest_search_many",
   "hashes_algorithms",
+  "hashes_lookup",
 ];
 
 // The `pnpm dev` stub in `dist` fails the bundle checks here on purpose; they want a real build.

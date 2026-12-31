@@ -53,6 +53,7 @@ import {
   MAX_BATCH_DIGESTS,
   MAX_BATCH_INPUTS,
   MAX_EXPECTED_LENGTH,
+  MAX_LOOKUP_DIGEST_LENGTH,
   MAX_FAMILY_LENGTH,
   MAX_INPUT_LENGTH,
   MAX_KEY_LENGTH,
@@ -151,6 +152,7 @@ export const TOOL_ARGUMENTS: Record<ToolName, readonly string[]> = {
   hashes_digest_search: ["digest", ...SEARCH_SETTINGS],
   hashes_digest_search_many: ["digests", ...SEARCH_SETTINGS],
   hashes_algorithms: ["category", "family", "algorithm"],
+  hashes_lookup: ["input", "inputEncoding", "digest", "after"],
 };
 
 /** A tool's arguments as its schema declares them, read-only down to nested objects. */
@@ -173,6 +175,7 @@ export type HashDigestSearchManyParams = Arguments<
   Static<typeof toolSchemas.hashes_digest_search_many>
 >;
 export type HashAlgorithmsParams = Arguments<Static<typeof toolSchemas.hashes_algorithms>>;
+export type HashLookupParams = Arguments<Static<typeof toolSchemas.hashes_lookup>>;
 
 export interface DigestDetails {
   algorithm: string;
@@ -324,6 +327,37 @@ function decodedArgument(
 function inputArgument(value: unknown, encoding: unknown): HashInput {
   const text = textArgument("input", value, MAX_INPUT_LENGTH);
   return decodedArgument("input", text, ["inputEncoding", encoding]);
+}
+
+/** One half of a saved pair, checked, and the row to start after. */
+export type LookupQuery = { readonly after: number } & (
+  | { readonly digest: string }
+  | { readonly input: string; readonly inputEncoding: string }
+);
+
+/**
+ * Leaves the input's spelling alone, since the table holds it as given. OMP may send an unused
+ * input as an empty string.
+ *
+ * @param params - The lookup arguments, even from a host that skips schema validation.
+ * @returns {LookupQuery} The input or the digest to look for.
+ */
+export function lookupQuery(params: HashLookupParams): LookupQuery {
+  assertArguments("hashes_lookup", params);
+  const { input, inputEncoding, digest } = params;
+  countArgument("after", params.after, Number.MAX_SAFE_INTEGER);
+  const after = params.after ?? 0;
+  if (digest === undefined) {
+    if (input === undefined) throw new MissingOptionError("input or digest");
+    inputArgument(input, inputEncoding);
+    return { after, input, inputEncoding: inputEncoding ?? "utf8" };
+  }
+  if ((input !== undefined && input !== "") || inputEncoding !== undefined) {
+    throw new InvalidOptionError("digest", "with an input", "pass either input or digest");
+  }
+  const text = textArgument("digest", digest, MAX_LOOKUP_DIGEST_LENGTH);
+  if (text.trim() === "") throw new InvalidOptionError("digest", "", "must not be empty");
+  return { after, digest: assertExpected(text, "hex", "digest").toHex() };
 }
 
 /** The inputs of a list, hashed with the same options. */

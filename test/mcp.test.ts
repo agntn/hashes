@@ -146,6 +146,7 @@ describe("hashes MCP server", () => {
       "hashes_digest_search",
       "hashes_digest_search_many",
       "hashes_algorithms",
+      "hashes_lookup",
     ]);
     for (const tool of tools) {
       expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
@@ -1243,6 +1244,7 @@ describe("hashes MCP server", () => {
       hashes_digest_search: true,
       hashes_digest_search_many: true,
       hashes_algorithms: true,
+      hashes_lookup: true,
     });
   });
 

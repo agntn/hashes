@@ -143,7 +143,9 @@ Remote inputs pass through a Cloudflare worker. Use public test vectors, never r
 
 Local tools keep digests in the `hashes` table at `$XDG_DATA_HOME/agntn/hashes.db` (`~/.local/share/agntn/hashes.db` by default). Library `hash()` calls record too, so your scripts leave a trail. Install the `@agntn/databases` peer if your package manager skips it.
 
-Inputs, HMAC keys, KDF passwords and Argon2 secrets are plain text, so treat the file as sensitive. Set `HASHES_RECORD=0` to disable all recording, or `HASHES_RECORD_API`, `_CLI`, `_MCP`, `_PI`, `_OMP` or `_AI_SDK` to `0` for one surface.
+When did you first hash `abc`? `hashes lookup abc` lists the saved digests, algorithms and dates. Got a digest and forgot what went in? `hashes lookup --digest <hex>` finds the input you saved. Local agents get `hashes_lookup` for both.
+
+Inputs, HMAC keys, KDF passwords and Argon2 secrets are plain text, so treat the file as sensitive. Set `HASHES_RECORD=0` to disable recording and lookup, or `HASHES_RECORD_API`, `_CLI`, `_MCP`, `_PI`, `_OMP` or `_AI_SDK` to `0` for one surface.
 
 [Tools, arguments and host setup](https://hashes.agntn.dev/guide/agents)
 

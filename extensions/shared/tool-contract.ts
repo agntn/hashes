@@ -11,6 +11,8 @@ export const MAX_KEY_LENGTH = 10_000;
 export const MAX_ALGORITHM_LENGTH = 32;
 export const MAX_FAMILY_LENGTH = 32;
 export const MAX_EXPECTED_LENGTH = 1_024;
+/** The longest digest a tool returns, 1024 bytes of SHAKE output, in hex. */
+export const MAX_LOOKUP_DIGEST_LENGTH = 2_048;
 export const SALT_PATTERN = "^(?:[0-9A-Fa-f]{2}){0,256}$";
 /** Most parameters a call may pass, and the pattern of their names. */
 export const MAX_PARAMETERS = 8;
@@ -145,6 +147,8 @@ export const TOOL_DESCRIPTIONS = {
     "Find the transform behind each digest of a list from the same candidate words, in one pass that hashes every text once. It tries what hashes_digest_search does: subsets of the words in every order, joined, cased, hashed with each algorithm of a digest's length and hashed again up to rounds times. Answers with how many digests got a recipe and what the search covered, then one block per digest. With match prefix, each digest is leading hex digits and a match names the whole one.",
   hashes_algorithms:
     "List the registered algorithms with family, category, digest size and HMAC support, or describe one algorithm with its options.",
+  hashes_lookup:
+    "Read the local table of past hashes, either way: pass input for its saved digests, or digest for the inputs that were hashed to it. Ten rows at a time, each with the algorithm, its options and the first recorded date. Only finds what was hashed here before. No HMAC, KDF or NTLM rows. Requires local recording.",
 } as const;
 
 /** What each tool is called in a status line or a tool list. */
@@ -161,6 +165,7 @@ export const TOOL_TITLES = {
   hashes_digest_search: "Hash Search",
   hashes_digest_search_many: "Hash Search Many",
   hashes_algorithms: "Hash Algorithms",
+  hashes_lookup: "Hash Lookup",
 } as const;
 
 /**
@@ -174,6 +179,12 @@ function parameterDescriptions() {
     algorithm: `Algorithm name or label, case and punctuation ignored: ${BUILTIN_ALGORITHMS}`,
     hmacAlgorithm: `Algorithm with an HMAC mode: ${HMAC_ALGORITHMS}`,
     input: "Input to hash, read as inputEncoding says",
+    lookupInput:
+      "The input exactly as recorded, including case and spaces. Pass this or digest, not both",
+    lookupDigest: "A saved digest in hex, case ignored, no 0x prefix. Pass this or input, not both",
+    lookupEncoding: "The encoding used when recording the input (default utf8)",
+    after:
+      "For the next page, pass the previous answer's nextAfter with the other arguments unchanged",
     inputs: `1 to ${MAX_BATCH_INPUTS} inputs to hash with the same options, each read as inputEncoding says. They share the limits of one input: ${MAX_INPUT_LENGTH} characters in all, and a KDF cost times the count stays within the cost one call may take`,
     hmacInput: "Input to authenticate, read as inputEncoding says",
     hmacInputs: `1 to ${MAX_BATCH_INPUTS} inputs to authenticate under the same key, each read as inputEncoding says, ${MAX_INPUT_LENGTH} characters in all`,
